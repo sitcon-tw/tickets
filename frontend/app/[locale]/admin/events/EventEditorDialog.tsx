@@ -6,10 +6,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import type { Event } from "@sitcontix/types";
+import { getLocalizedText } from "@/lib/utils/localization";
+import { eventThemeList } from "@/themes/registry";
+import { isEventThemeId, type Event } from "@sitcontix/types";
 import { AlertCircle, Check } from "lucide-react";
+import { useLocale } from "next-intl";
 import type { Dispatch, FormEvent, ReactNode } from "react";
 import { tabOrder, tabsWithErrors, type EventFormErrors, type EventFormState, type EventFormTextField, type EventLanguage, type EventsPageAction, type EventTab } from "./event-form";
 
@@ -28,6 +32,8 @@ const languageConfig: { value: EventLanguage; label: string; fields: { name: Eve
 	{ value: "en", label: "English", fields: { name: "nameEn", desc: "descEn", plainDesc: "plainDescEn", location: "locationTextEn" } },
 	{ value: "zh-Hant", label: "繁體中文", fields: { name: "nameZhHant", desc: "descZhHant", plainDesc: "plainDescZhHant", location: "locationTextZhHant" } }
 ];
+
+const DEFAULT_THEME_VALUE = "__default";
 
 type FieldProps = {
 	id: string;
@@ -100,6 +106,8 @@ export function EventEditorDialog({ open, editingEvent, activeTab, form, errors,
 
 	const setText = (field: EventFormTextField) => (value: string) => dispatch({ type: "setFormText", field, value });
 	const setBool = (field: "hideEvent" | "useOpass") => (checked: boolean | "indeterminate") => dispatch({ type: "setFormBoolean", field, value: checked === true });
+	const setTheme = (value: string) => dispatch({ type: "setFormTheme", value: isEventThemeId(value) ? value : "" });
+	const locale = useLocale();
 
 	function tabIndicator(tab: EventTab, filled?: boolean) {
 		if (errorTabs.has(tab)) {
@@ -234,6 +242,25 @@ export function EventEditorDialog({ open, editingEvent, activeTab, form, errors,
 								</Section>
 
 								<Section title={t.sectionOptions}>
+									<Field id="theme" label={t.theme} hint={t.themeHint}>
+										{aria => (
+											// Radix Select can't use "" as an item value, so the default look uses a sentinel
+											<Select value={form.theme || DEFAULT_THEME_VALUE} onValueChange={setTheme}>
+												<SelectTrigger id="theme" className="w-full sm:w-72" {...aria}>
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													<SelectItem value={DEFAULT_THEME_VALUE}>{t.themeDefault}</SelectItem>
+													{eventThemeList.map(theme => (
+														<SelectItem key={theme.id} value={theme.id}>
+															<span aria-hidden="true" className="size-3 shrink-0 rounded-full border" style={{ backgroundColor: theme.swatch }} />
+															{getLocalizedText(theme.name, locale, theme.id)}
+														</SelectItem>
+													))}
+												</SelectContent>
+											</Select>
+										)}
+									</Field>
 									<div className="flex items-start gap-3">
 										<Checkbox id="hideEvent" className="mt-0.5" checked={form.hideEvent} onCheckedChange={setBool("hideEvent")} />
 										<div className="grid gap-1">

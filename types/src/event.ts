@@ -4,6 +4,7 @@
 
 import { z } from "zod/v4";
 import { LocalizedTextSchema } from "./common.js";
+import { EventThemeIdSchema } from "./theme.js";
 
 /**
  * Event entity
@@ -26,6 +27,8 @@ export const EventSchema = z.object({
 	hideEvent: z.boolean().optional(),
 	useOpass: z.boolean().optional(),
 	opassEventId: z.string().nullable().optional(),
+	// Lenient on read: the stored id may belong to a theme that was removed from code (the frontend falls back to the default)
+	theme: z.string().nullable().optional(),
 	createdAt: z.coerce.date(),
 	updatedAt: z.coerce.date()
 });
@@ -89,7 +92,8 @@ export const EventCreateRequestSchema = z.object({
 	ogImage: z.string().optional(),
 	hideEvent: z.boolean().optional(),
 	useOpass: z.boolean().optional(),
-	opassEventId: z.string().nullable().optional()
+	opassEventId: z.string().nullable().optional(),
+	theme: EventThemeIdSchema.nullable().optional()
 });
 export type EventCreateRequest = z.infer<typeof EventCreateRequestSchema>;
 
@@ -114,7 +118,9 @@ export const EventUpdateRequestSchema = z.object({
 	isActive: z.boolean().optional(),
 	hideEvent: z.boolean().optional(),
 	useOpass: z.boolean().optional(),
-	opassEventId: z.string().nullable().optional()
+	opassEventId: z.string().nullable().optional(),
+	// null clears the theme (back to the default look)
+	theme: EventThemeIdSchema.nullable().optional()
 });
 export type EventUpdateRequest = z.infer<typeof EventUpdateRequestSchema>;
 

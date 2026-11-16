@@ -16,6 +16,7 @@ import {
 	type UserRegistrationListItem
 } from "@sitcontix/types";
 import { cookies } from "next/headers";
+import { cache } from "react";
 import z from "zod/v4";
 
 function getBackendUrl() {
@@ -51,10 +52,11 @@ export async function getServerPublicEvents(): Promise<PublicEventListItem[] | n
 }
 
 /** Resolves an event by slug, id or the last 6 characters of its id. Hidden events are included (they are only left out of the public list). */
-export async function getServerEvent(slugOrId: string): Promise<Event | null> {
+/** Cached per request, so the event layout (theme) and generateMetadata share one backend call. */
+export const getServerEvent = cache(async (slugOrId: string): Promise<Event | null> => {
 	const response = await serverGet(`/api/events/${encodeURIComponent(slugOrId)}/info`, ApiResponseSchema(EventSchema), undefined, { withCookies: false });
 	return response?.success ? response.data : null;
-}
+});
 
 export async function getServerTicket(ticketId: string): Promise<PublicTicketDetail | null> {
 	const response = await serverGet(`/api/tickets/${encodeURIComponent(ticketId)}`, ApiResponseSchema(PublicTicketDetailSchema), undefined, { withCookies: false });

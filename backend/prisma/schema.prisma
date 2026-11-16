@@ -142,6 +142,7 @@ model Event {
   useOpass    Boolean  @default(true)  // Use OPass for check-in
   opassEventId String? // OPass event ID for generating OPass app link
   sponsorTitles Json?  // Heading of each sponsor section: {"after_registration": {"zh-Hant": "特別感謝"}, ...}
+  theme       String?  // Key-visual theme id coded in frontend/themes (see EVENT_THEME_IDS); null = default look
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

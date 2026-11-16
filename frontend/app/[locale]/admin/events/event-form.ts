@@ -1,5 +1,5 @@
 import { toDateTimeLocalString } from "@/lib/utils/timezone";
-import type { Event } from "@sitcontix/types";
+import { isEventThemeId, type Event, type EventThemeId } from "@sitcontix/types";
 
 export type EventTab = "info" | "en" | "zh-Hant";
 export type EventLanguage = "en" | "zh-Hant";
@@ -24,6 +24,8 @@ export type EventFormTextField =
 export type EventFormState = Record<EventFormTextField, string> & {
 	hideEvent: boolean;
 	useOpass: boolean;
+	/** "" = default look */
+	theme: EventThemeId | "";
 };
 
 export type EventFormErrors = Partial<Record<EventFormTextField, string>>;
@@ -51,6 +53,7 @@ export type EventsPageAction =
 	| { type: "setActiveTab"; value: EventTab }
 	| { type: "setFormText"; field: EventFormTextField; value: string }
 	| { type: "setFormBoolean"; field: "hideEvent" | "useOpass"; value: boolean }
+	| { type: "setFormTheme"; value: EventThemeId | "" }
 	| { type: "submitRejected"; tab: EventTab | null }
 	| { type: "setSubmitError"; value: string | null };
 
@@ -71,7 +74,8 @@ export const initialEventFormState: EventFormState = {
 	ogImage: "",
 	opassEventId: "",
 	hideEvent: false,
-	useOpass: true
+	useOpass: true,
+	theme: ""
 };
 
 export const initialEventsPageState: EventsPageState = {
@@ -111,7 +115,9 @@ export function formStateFromEvent(event: Event | null): EventFormState {
 		ogImage: event.ogImage || "",
 		hideEvent: event.hideEvent || false,
 		useOpass: event.useOpass ?? true,
-		opassEventId: event.opassEventId || ""
+		opassEventId: event.opassEventId || "",
+		// A theme removed from code shows as the default; saving then clears it
+		theme: isEventThemeId(event.theme) ? event.theme : ""
 	};
 }
 
@@ -133,6 +139,8 @@ export function eventsPageReducer(state: EventsPageState, action: EventsPageActi
 			return { ...state, form: { ...state.form, [action.field]: action.value } };
 		case "setFormBoolean":
 			return { ...state, form: { ...state.form, [action.field]: action.value } };
+		case "setFormTheme":
+			return { ...state, form: { ...state.form, theme: action.value } };
 		case "submitRejected":
 			return { ...state, submitAttempted: true, submitError: null, activeTab: action.tab ?? state.activeTab };
 		case "setSubmitError":

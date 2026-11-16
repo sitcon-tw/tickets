@@ -33,6 +33,7 @@ const toEvent = (row: EventRow): Event => ({
 	hideEvent: row.hideEvent,
 	useOpass: row.useOpass,
 	opassEventId: row.opassEventId,
+	theme: row.theme,
 	createdAt: row.createdAt,
 	updatedAt: row.updatedAt
 });
@@ -52,7 +53,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 				const rawBody = request.body;
 
 				const sanitizedBody = sanitizeObject(rawBody, true);
-				const { name, description, plainDescription, startDate, endDate, editDeadline, locationText, mapLink, ogImage, hideEvent, useOpass, opassEventId } = sanitizedBody;
+				const { name, description, plainDescription, startDate, endDate, editDeadline, locationText, mapLink, ogImage, hideEvent, useOpass, opassEventId, theme } = sanitizedBody;
 				const slug = sanitizedBody.slug || null;
 
 				const start = new Date(startDate);
@@ -103,7 +104,8 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 						isActive: true,
 						...(hideEvent !== undefined && { hideEvent }),
 						...(useOpass !== undefined && { useOpass }),
-						...(opassEventId !== undefined && { opassEventId })
+						...(opassEventId !== undefined && { opassEventId }),
+						...(theme !== undefined && { theme })
 					}
 				});
 

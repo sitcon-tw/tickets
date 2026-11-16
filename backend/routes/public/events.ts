@@ -50,6 +50,7 @@ const publicEventsRoutes: FastifyPluginAsync = async fastify => {
 						hideEvent: true,
 						useOpass: true,
 						opassEventId: true,
+						theme: true,
 						isActive: true,
 						createdAt: true,
 						updatedAt: true

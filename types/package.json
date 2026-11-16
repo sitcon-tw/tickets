@@ -27,6 +27,10 @@
 			"types": "./dist/event.d.ts",
 			"import": "./dist/event.js"
 		},
+		"./theme": {
+			"types": "./dist/theme.d.ts",
+			"import": "./dist/theme.js"
+		},
 		"./ticket": {
 			"types": "./dist/ticket.d.ts",
 			"import": "./dist/ticket.js"

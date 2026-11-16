@@ -1,5 +1,6 @@
 import { getServerEvent } from "@/lib/api/server-endpoints";
 import { getMetadataText } from "@/lib/utils/localization";
+import { EventTheme } from "@/themes/EventTheme";
 import type { Metadata } from "next";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string; event: string }> }): Promise<Metadata> {
@@ -65,6 +66,14 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 	};
 }
 
-export default function EventLayout({ children }: { children: React.ReactNode }) {
-	return <>{children}</>;
+export default async function EventLayout({ children, params }: { children: React.ReactNode; params: Promise<{ locale: string; event: string }> }) {
+	const { event: eventSlug } = await params;
+	const event = await getServerEvent(eventSlug);
+
+	return (
+		<>
+			<EventTheme themeId={event?.theme} />
+			{children}
+		</>
+	);
 }

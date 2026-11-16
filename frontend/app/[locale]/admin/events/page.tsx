@@ -111,6 +111,12 @@ export default function EventsPage() {
 			"zh-Hant": "OPass 活動 ID，用於產生 OPass app 連結",
 			en: "OPass Event ID, used to generate OPass app link"
 		},
+		theme: { "zh-Hant": "主題", en: "Theme" },
+		themeHint: {
+			"zh-Hant": "活動頁面使用的主題（主視覺）。主題寫在程式碼中，新增主題請見 frontend/themes/README.md。",
+			en: "The theme (key visual) used on this event's pages. Themes are coded; see frontend/themes/README.md to add one."
+		},
+		themeDefault: { "zh-Hant": "預設", en: "Default" },
 		sectionBasic: { "zh-Hant": "基本設定", en: "Basics" },
 		sectionSchedule: { "zh-Hant": "時間", en: "Schedule" },
 		sectionLocation: { "zh-Hant": "地點", en: "Location" },
@@ -285,7 +291,8 @@ export default function EventsPage() {
 			editDeadline: form.editDeadline ? fromDateTimeLocalString(form.editDeadline) : null,
 			hideEvent: form.hideEvent,
 			useOpass: form.useOpass,
-			opassEventId: opassEventId || null
+			opassEventId: opassEventId || null,
+			theme: form.theme || null
 		};
 
 		try {
