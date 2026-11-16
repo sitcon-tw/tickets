@@ -27,21 +27,22 @@
 	--sitcon27-display: var(--sitcon27-font-mono, ui-monospace), "SITCON27 Cubic 11", var(--sitcon27-sans);
 
 	/*
-	 * Tailwind's gray scale, re-tinted from neutral to the cosmic navy/lavender family. Much of the public UI uses
-	 * gray-* utilities directly, so this is what recolours those surfaces. Each step keeps Tailwind's original OKLCH
-	 * lightness (only hue and chroma change), so existing text/background pairs keep their contrast.
+	 * Tailwind's gray scale, re-tinted from neutral to the key visual's violet-black (sampled hue ≈ 285–295). Much of
+	 * the public UI uses gray-* utilities directly, so this is what recolours those surfaces. Steps 50–600 keep
+	 * Tailwind's OKLCH lightness; 700–950 are darker, to match the key visual's near-black space. Text/background pairs
+	 * were checked against WCAG AA.
 	 */
 	--color-gray-50: #faf9fe;
-	--color-gray-100: #f3f3fb;
-	--color-gray-200: #e6e6f4;
-	--color-gray-300: #d2d3ea;
-	--color-gray-400: #9a9ec0;
-	--color-gray-500: #686f96;
-	--color-gray-600: #47517b;
-	--color-gray-700: #323d68;
-	--color-gray-800: #1a254b;
-	--color-gray-900: #0c1634;
-	--color-gray-950: #02051b;
+	--color-gray-100: #f4f3fb;
+	--color-gray-200: #e7e5f4;
+	--color-gray-300: #d4d2ea;
+	--color-gray-400: #9e9cc2;
+	--color-gray-500: #6e6c97;
+	--color-gray-600: #504e7a;
+	--color-gray-700: #3a3760;
+	--color-gray-800: #1f1c3d;
+	--color-gray-900: #100c25;
+	--color-gray-950: #04020e;
 
 	/* Blues (links, focus rings) moved onto Orbit Blue / Celestial Blue */
 	--color-blue-100: #dcefff;
@@ -81,23 +82,18 @@
 	--secondary: #fff3e3;
 	--secondary-foreground: #151f41;
 	--muted: #f4e9db;
-	--muted-foreground: #47517b;
-	--accent: #f3f3fb;
+	--muted-foreground: #504e7a;
+	--accent: #f4f3fb;
 	--accent-foreground: #151f41;
-	--border: #e6e6f4;
-	--input: #d2d3ea;
+	--border: #e7e5f4;
+	--input: #d4d2ea;
 	--ring: #0068b7;
 }
 
+/* The starfield, halftone, orbits and planets are drawn by Backdrop.tsx; see "Backdrop" below */
 :root:has([data-event-theme="sitcon-2027"]) body {
 	background-color: var(--background);
-	background-image:
-		radial-gradient(circle at 1px 1px, rgb(165 154 202 / 0.16) 1px, transparent 0), radial-gradient(60rem 36rem at 90% -10%, rgb(235 110 165 / 0.1), transparent 70%),
-		radial-gradient(50rem 36rem at -5% 25%, rgb(0 104 183 / 0.07), transparent 70%);
-	background-size:
-		18px 18px,
-		auto,
-		auto;
+	background-image: radial-gradient(60rem 36rem at 90% -10%, rgb(235 110 165 / 0.1), transparent 70%), radial-gradient(50rem 36rem at -5% 25%, rgb(0 104 183 / 0.07), transparent 70%);
 	background-attachment: fixed;
 }
 
@@ -108,31 +104,32 @@
 /* ---------- Dark mode: deep space ---------- */
 /* Needs its own block: the light block above is more specific than `.dark` in globals.css */
 
+/* Background and surfaces sampled from the key visual's dark tones (near-black violet, not navy) */
 :root.dark:has([data-event-theme="sitcon-2027"]) {
-	--background: #0b1028;
+	--background: #06030e;
 	--foreground: #fff3e3;
-	--card: #0b1028;
+	--card: #06030e;
 	--card-foreground: #fff3e3;
-	--popover: #111a3a;
+	--popover: #0e0a20;
 	--popover-foreground: #fff3e3;
 	--primary: #ff82c0;
 	--primary-foreground: #151f41;
-	--secondary: #1a254b;
+	--secondary: #1f1c3d;
 	--secondary-foreground: #fff3e3;
-	--muted: #1a254b;
-	--muted-foreground: #d2d3ea;
-	--accent: #1a254b;
+	--muted: #1f1c3d;
+	--muted-foreground: #d4d2ea;
+	--accent: #1f1c3d;
 	--accent-foreground: #fff3e3;
-	--border: #1a254b;
-	--input: #323d68;
+	--border: #1f1c3d;
+	--input: #3a3760;
 	--ring: #c5b5ff;
 }
 
-/* Starfield: halftone dot grid plus nebula glows in the brand colours */
+/* Nebula glows in the brand colours, behind the backdrop */
 :root.dark:has([data-event-theme="sitcon-2027"]) body {
 	background-image:
-		radial-gradient(circle at 1px 1px, rgb(197 181 255 / 0.09) 1px, transparent 0), radial-gradient(64rem 40rem at 88% -12%, rgb(255 130 192 / 0.16), transparent 70%),
-		radial-gradient(56rem 40rem at -8% 28%, rgb(22 139 238 / 0.15), transparent 70%), radial-gradient(64rem 44rem at 50% 112%, rgb(197 181 255 / 0.13), transparent 70%);
+		radial-gradient(64rem 40rem at 88% -12%, rgb(255 130 192 / 0.13), transparent 70%), radial-gradient(56rem 40rem at -8% 28%, rgb(22 139 238 / 0.12), transparent 70%),
+		radial-gradient(64rem 44rem at 50% 112%, rgb(197 181 255 / 0.1), transparent 70%);
 }
 
 /* Page titles take the logo's Celestial Blue → Lavender → Signal Pink gradient */
@@ -145,4 +142,158 @@
 
 :root.dark:has([data-event-theme="sitcon-2027"]) .ticket:not(.ticket-static):hover {
 	--ticket-border: #ff82c0;
+}
+
+/* ---------- Backdrop (Backdrop.tsx) ---------- */
+/* Only rendered on sitcon-2027 pages, so these classes need no theme scope */
+
+.sitcon27-backdrop {
+	--sitcon27-ink: 197 181 255; /* Cosmic Lavender: orbits, labels */
+	--sitcon27-node: 255 243 227; /* Starlight Cream: orbit nodes */
+	position: fixed;
+	inset: 0;
+	z-index: -10;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.sitcon27-galaxy {
+	position: absolute;
+	inset: 0;
+}
+
+/* Halftone-ring nebulae: a grid of tiny hollow rings, masked into cloud shapes */
+.sitcon27-halftone {
+	position: absolute;
+	inset: 0;
+	background-image: radial-gradient(circle, transparent 1.3px, rgb(var(--sitcon27-dot)) 1.5px 2.3px, transparent 2.5px);
+	background-size: 9px 9px;
+	opacity: 0.32;
+}
+
+.sitcon27-halftone-a {
+	--sitcon27-dot: 255 130 192;
+	mask-image: radial-gradient(ellipse 34% 30% at 92% 12%, #000 10%, transparent 72%), radial-gradient(ellipse 18% 14% at 74% 30%, #000 0%, transparent 70%);
+}
+
+.sitcon27-halftone-b {
+	--sitcon27-dot: 22 139 238;
+	mask-image: radial-gradient(ellipse 30% 34% at 4% 62%, #000 10%, transparent 72%), radial-gradient(ellipse 22% 16% at 30% 96%, #000 0%, transparent 70%);
+}
+
+.sitcon27-orbits {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+
+.sitcon27-orbit {
+	animation: sitcon27-orbit linear infinite;
+}
+
+.sitcon27-orbit:nth-child(2) {
+	animation-direction: reverse;
+}
+
+.sitcon27-orbit-path {
+	fill: none;
+	stroke: rgb(var(--sitcon27-ink) / 0.3);
+	stroke-width: 1.25;
+	stroke-dasharray: 6 9;
+	vector-effect: non-scaling-stroke;
+}
+
+.sitcon27-orbit-node {
+	fill: none;
+	stroke: rgb(var(--sitcon27-node) / 0.7);
+	stroke-width: 1.5;
+	vector-effect: non-scaling-stroke;
+}
+
+.sitcon27-orbit-label {
+	fill: rgb(var(--sitcon27-ink) / 0.55);
+	font-family: var(--sitcon27-font-mono, ui-monospace), ui-monospace, monospace;
+	font-size: 15px;
+	letter-spacing: 0.08em;
+}
+
+.sitcon27-planet,
+.sitcon27-moon {
+	position: absolute;
+	user-select: none;
+	animation: sitcon27-float ease-in-out infinite alternate;
+}
+
+.sitcon27-planet-a {
+	top: 12%;
+	right: 3%;
+	width: clamp(90px, 11vw, 190px);
+	animation-duration: 14s;
+}
+
+.sitcon27-planet-b {
+	top: 44%;
+	left: 4%;
+	width: clamp(60px, 7vw, 120px);
+	animation-duration: 18s;
+	animation-delay: -6s;
+}
+
+.sitcon27-planet-c {
+	bottom: 14%;
+	right: 9%;
+	width: clamp(46px, 5vw, 90px);
+	animation-duration: 11s;
+	animation-delay: -3s;
+}
+
+.sitcon27-moon {
+	bottom: 0;
+	left: 0;
+	width: clamp(160px, 21vw, 340px);
+	opacity: 0.5;
+	animation: none;
+}
+
+/* Phones: the content fills the width, so keep only the corner moon and a smaller planet */
+@media (max-width: 640px) {
+	.sitcon27-planet-b,
+	.sitcon27-planet-c {
+		display: none;
+	}
+	.sitcon27-moon {
+		opacity: 0.5;
+	}
+}
+
+/* Light mode: the same elements as an ink sketch on cream (after the guide's pencil-drawing KV) */
+:root:not(.dark) .sitcon27-backdrop {
+	--sitcon27-ink: 21 31 65; /* Cosmic Navy */
+	--sitcon27-node: 21 31 65;
+}
+
+:root:not(.dark) .sitcon27-halftone {
+	opacity: 0.14;
+}
+
+:root:not(.dark) .sitcon27-planet,
+:root:not(.dark) .sitcon27-moon {
+	filter: grayscale(1) invert(1);
+	opacity: 0.22;
+}
+
+@keyframes sitcon27-orbit {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@keyframes sitcon27-float {
+	from {
+		transform: translateY(0);
+	}
+	to {
+		transform: translateY(-14px);
+	}
 }

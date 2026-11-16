@@ -1,5 +1,6 @@
 import { eventThemeFontVars } from "./fonts";
 import { resolveEventTheme } from "./registry";
+import { ThemeBackdrop } from "./ThemeBackdrop";
 
 /**
  * Applies an event's theme to the whole page while it is mounted.
@@ -24,6 +25,7 @@ export function EventTheme({ themeId }: { themeId: string | null | undefined }) 
 		<>
 			{fontCss && <style dangerouslySetInnerHTML={{ __html: fontCss }} />}
 			<div data-event-theme={theme.id} hidden aria-hidden="true" />
+			<ThemeBackdrop themeId={theme.id} />
 		</>
 	);
 }

@@ -20,7 +20,7 @@ Each SITCON year has its own key visual. Themes are written in code here and giv
 2. Register it in `themes/registry.ts` with a name, a description, a swatch and, optionally, a `cover`.
 3. Create `themes/sitcon-2028/theme.css` and add `@import "./sitcon-2028/theme.css";` to `themes/themes.css`.
 4. Put images and fonts in `public/themes/sitcon-2028/` and refer to them as `/themes/sitcon-2028/...`.
-5. If the theme uses fonts, see [Fonts](#fonts).
+5. If the theme uses fonts, see [Fonts](#fonts). For an animated background, see [Backdrop](#backdrop).
 6. Choose the theme on the event in the admin.
 
 No database migration is needed: the column stores the id as text.
@@ -28,6 +28,12 @@ No database migration is needed: the column stores the id as text.
 ## Cover image
 
 When an event has no cover image (`ogImage`) of its own, the event page banner uses the theme's `cover` instead of `/assets/default.webp`. The banner is shown at about 3:1, so keep the important part of the art away from the top and bottom edges.
+
+## Backdrop
+
+A theme can add a full-page background component: a client component in `themes/<id>/Backdrop.tsx`, registered in `themes/ThemeBackdrop.tsx`. It is code-split and loaded only on that theme's pages, so other events never download it. Render it as a `position: fixed` layer with a negative `z-index` and `pointer-events: none`. Content panels are opaque, so the backdrop shows in the margins around them.
+
+Ready-made animated backgrounds are available from [React Bits](https://reactbits.dev/backgrounds). Copy a component into `components/reactbits/` unmodified, with its attribution header; React Bits is MIT + Commons Clause, which allows use inside an application. Prefer components that respect `prefers-reduced-motion` and pause when off-screen, and use at most one WebGL canvas per page.
 
 ## Writing theme CSS
 
@@ -50,7 +56,13 @@ A theme only applies on routes under `app/[locale]/[event]/`: the event page, fo
 
 ## sitcon-2027
 
-- **Colours:** the guide's screen (RGB) palette. In light mode, where a screen colour is too pale to read on cream, the guide's print (CMYK) value is used instead, for example Orbit Blue `#0068B7`. The neutral steps (re-tinted grays, card and border shades) are derived from the palette; they aren't specified in the guide.
+- **Colours:** the guide's screen (RGB) palette. Dark-mode backgrounds and surfaces are sampled from the key visual's darks, a near-black violet (`#06030e`, `#100c25`, `#1f1c3d`). In light mode, where a screen colour is too pale to read on cream, the guide's print (CMYK) value is used instead, for example Orbit Blue `#0068B7`. The other neutral steps (re-tinted grays, card and border shades) are derived from the palette; they aren't specified in the guide.
 - **Fonts:** Space Mono (English titles and numbers) and Noto Sans TC (body text) via `next/font/google`. 俐方體11號 / Cubic 11 (Chinese titles) is self-hosted from [ACh-K/Cubic-11](https://github.com/ACh-K/Cubic-11) v1.500 under its OFL licence.
 - **Cover:** `kv.webp`, a 2400×1200 version of the final RGB key visual (`RGB.png`, without the logo).
-- **Background:** halftone dots and nebula glows drawn in CSS, so no image files.
+- **Backdrop** (`Backdrop.tsx`), built from the key visual's own elements:
+  - a starfield with four-point flares in the brand colours (React Bits [Galaxy](https://reactbits.dev/backgrounds/galaxy));
+  - halftone-ring nebulae (CSS);
+  - dashed orbits with hollow ring nodes, with coordinate labels hiding a "42" (`0x2A`, `DEC +42°`), as the guide suggests;
+  - the halftone planets and moon from the guide (`elements/`).
+
+  Light mode draws the same elements as an ink sketch on cream, after the guide's pencil-drawing version of the key visual. On phones, only the moon and one planet are kept.
