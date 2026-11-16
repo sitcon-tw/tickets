@@ -8,6 +8,7 @@ import SponsorSection from "@/components/sponsors/SponsorSection";
 import { getTranslations } from "@/i18n/helpers";
 import { eventsAPI } from "@/lib/api/endpoints";
 import { getLocalizedText } from "@/lib/utils/localization";
+import { resolveEventTheme } from "@/themes/registry";
 import { isSameDayUTC8 } from "@/lib/utils/timezone";
 import { PublicTicketListItemSchema, type Event, type PublicSponsor, type SponsorSectionTitles } from "@sitcontix/types";
 import { Calendar, ExternalLink, MapPin, Users } from "lucide-react";
@@ -190,7 +191,9 @@ export default function Main() {
 	}
 
 	const eventName = getLocalizedText(event.name, locale);
-	const coverImage = imageSrc || event.ogImage || "/assets/default.webp";
+	// The event's own cover wins; otherwise its theme's key visual; otherwise the site default
+	const fallbackCover = resolveEventTheme(event.theme)?.cover || "/assets/default.webp";
+	const coverImage = imageSrc || event.ogImage || fallbackCover;
 	const formatDate = (date: Date) => {
 		return date.toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Taipei" });
 	};
@@ -200,7 +203,7 @@ export default function Main() {
 			<main className="pt-18 max-w-6xl mx-auto">
 				{/* Cover Image */}
 				<div className="relative w-full aspect-video max-h-96 overflow-hidden shadow-lg rounded-b-2xl md:rounded-b-3xl">
-					<Image src={coverImage} alt={eventName} fill sizes="(max-width: 1152px) 100vw, 1152px" className="object-cover" priority onError={() => setImageSrc("/assets/default.webp")} />
+					<Image src={coverImage} alt={eventName} fill sizes="(max-width: 1152px) 100vw, 1152px" className="object-cover" priority onError={() => setImageSrc(fallbackCover)} />
 				</div>
 
 				{/* Main Container with Shadow */}

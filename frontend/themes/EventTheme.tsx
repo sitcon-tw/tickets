@@ -1,3 +1,4 @@
+import { eventThemeFontVars } from "./fonts";
 import { resolveEventTheme } from "./registry";
 
 /**
@@ -10,5 +11,19 @@ import { resolveEventTheme } from "./registry";
 export function EventTheme({ themeId }: { themeId: string | null | undefined }) {
 	const theme = resolveEventTheme(themeId);
 	if (!theme) return null;
-	return <div data-event-theme={theme.id} hidden aria-hidden="true" />;
+
+	const fontVars = eventThemeFontVars[theme.id];
+	// Generated from our own constants (theme id and next/font family names), never from user input
+	const fontCss = fontVars
+		? `:root:has([data-event-theme="${theme.id}"]){${Object.entries(fontVars)
+				.map(([name, value]) => `${name}:${value};`)
+				.join("")}}`
+		: null;
+
+	return (
+		<>
+			{fontCss && <style dangerouslySetInnerHTML={{ __html: fontCss }} />}
+			<div data-event-theme={theme.id} hidden aria-hidden="true" />
+		</>
+	);
 }

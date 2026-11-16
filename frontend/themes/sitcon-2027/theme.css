@@ -1,0 +1,148 @@
+/*
+ * SITCON 2027: 「將未知轉譯為資訊」 (translating the unknown into information).
+ * Source: 2027 SITCON 主視覺 視覺識別系統規範 V1.0.
+ *
+ * Brand palette, screen (RGB) values:
+ *   Cosmic Navy #151F41 · Orbit Blue #168BEE · Celestial Blue #A3D5FF · Cosmic Lavender #C5B5FF
+ *   Signal Pink #FF82C0 · Starlight Cream #FFF3E3
+ * Print (CMYK) values from the guide, used in light mode wherever the screen value is too pale to read on cream:
+ *   Orbit Blue #0068B7 · Cosmic Lavender #A59ACA · Signal Pink #EB6EA5 · Starlight Cream #F4E9DB
+ *
+ * Every rule is scoped under :root:has([data-event-theme="sitcon-2027"]); see themes/README.md.
+ */
+
+/* 俐方體11號 (Cubic 11), self-hosted. Licence: public/themes/sitcon-2027/fonts/Cubic_11-OFL.txt */
+@font-face {
+	font-family: "SITCON27 Cubic 11";
+	src: url("/themes/sitcon-2027/fonts/Cubic_11.woff2") format("woff2");
+	font-display: swap;
+}
+
+/* ---------- Shared (both modes) ---------- */
+
+:root:has([data-event-theme="sitcon-2027"]) {
+	/* Font stacks. The --sitcon27-font-* variables hold next/font family names, set by EventTheme. */
+	--sitcon27-sans: var(--sitcon27-font-sans, system-ui), system-ui, -apple-system, "Segoe UI", sans-serif;
+	/* Space Mono has no CJK glyphs, so Chinese characters in titles fall through to Cubic 11 */
+	--sitcon27-display: var(--sitcon27-font-mono, ui-monospace), "SITCON27 Cubic 11", var(--sitcon27-sans);
+
+	/*
+	 * Tailwind's gray scale, re-tinted from neutral to the cosmic navy/lavender family. Much of the public UI uses
+	 * gray-* utilities directly, so this is what recolours those surfaces. Each step keeps Tailwind's original OKLCH
+	 * lightness (only hue and chroma change), so existing text/background pairs keep their contrast.
+	 */
+	--color-gray-50: #faf9fe;
+	--color-gray-100: #f3f3fb;
+	--color-gray-200: #e6e6f4;
+	--color-gray-300: #d2d3ea;
+	--color-gray-400: #9a9ec0;
+	--color-gray-500: #686f96;
+	--color-gray-600: #47517b;
+	--color-gray-700: #323d68;
+	--color-gray-800: #1a254b;
+	--color-gray-900: #0c1634;
+	--color-gray-950: #02051b;
+
+	/* Blues (links, focus rings) moved onto Orbit Blue / Celestial Blue */
+	--color-blue-100: #dcefff;
+	--color-blue-300: #a3d5ff;
+	--color-blue-400: #50a6f3;
+	--color-blue-500: #0072c9;
+	--color-blue-600: #0068b7;
+	--color-blue-700: #08569a;
+	--color-blue-900: #17407b;
+}
+
+:root:has([data-event-theme="sitcon-2027"]) body {
+	font-family: var(--sitcon27-sans);
+}
+
+:root:has([data-event-theme="sitcon-2027"]) :is(h1, h2, h3) {
+	font-family: var(--sitcon27-display);
+	letter-spacing: -0.01em;
+}
+
+/* Numbers and ticket stubs use the monospace face, as the guide asks for numbers and coordinates */
+:root:has([data-event-theme="sitcon-2027"]) .ticket-stub {
+	font-family: var(--sitcon27-display);
+}
+
+/* ---------- Light mode: Starlight Cream ---------- */
+
+:root:has([data-event-theme="sitcon-2027"]) {
+	--background: #fffaf3;
+	--foreground: #151f41;
+	--card: #ffffff;
+	--card-foreground: #151f41;
+	--popover: #ffffff;
+	--popover-foreground: #151f41;
+	--primary: #0068b7;
+	--primary-foreground: #ffffff;
+	--secondary: #fff3e3;
+	--secondary-foreground: #151f41;
+	--muted: #f4e9db;
+	--muted-foreground: #47517b;
+	--accent: #f3f3fb;
+	--accent-foreground: #151f41;
+	--border: #e6e6f4;
+	--input: #d2d3ea;
+	--ring: #0068b7;
+}
+
+:root:has([data-event-theme="sitcon-2027"]) body {
+	background-color: var(--background);
+	background-image:
+		radial-gradient(circle at 1px 1px, rgb(165 154 202 / 0.16) 1px, transparent 0), radial-gradient(60rem 36rem at 90% -10%, rgb(235 110 165 / 0.1), transparent 70%),
+		radial-gradient(50rem 36rem at -5% 25%, rgb(0 104 183 / 0.07), transparent 70%);
+	background-size:
+		18px 18px,
+		auto,
+		auto;
+	background-attachment: fixed;
+}
+
+:root:has([data-event-theme="sitcon-2027"]) .ticket:not(.ticket-static):hover {
+	--ticket-border: #eb6ea5;
+}
+
+/* ---------- Dark mode: deep space ---------- */
+/* Needs its own block: the light block above is more specific than `.dark` in globals.css */
+
+:root.dark:has([data-event-theme="sitcon-2027"]) {
+	--background: #0b1028;
+	--foreground: #fff3e3;
+	--card: #0b1028;
+	--card-foreground: #fff3e3;
+	--popover: #111a3a;
+	--popover-foreground: #fff3e3;
+	--primary: #ff82c0;
+	--primary-foreground: #151f41;
+	--secondary: #1a254b;
+	--secondary-foreground: #fff3e3;
+	--muted: #1a254b;
+	--muted-foreground: #d2d3ea;
+	--accent: #1a254b;
+	--accent-foreground: #fff3e3;
+	--border: #1a254b;
+	--input: #323d68;
+	--ring: #c5b5ff;
+}
+
+/* Starfield: halftone dot grid plus nebula glows in the brand colours */
+:root.dark:has([data-event-theme="sitcon-2027"]) body {
+	background-image:
+		radial-gradient(circle at 1px 1px, rgb(197 181 255 / 0.09) 1px, transparent 0), radial-gradient(64rem 40rem at 88% -12%, rgb(255 130 192 / 0.16), transparent 70%),
+		radial-gradient(56rem 40rem at -8% 28%, rgb(22 139 238 / 0.15), transparent 70%), radial-gradient(64rem 44rem at 50% 112%, rgb(197 181 255 / 0.13), transparent 70%);
+}
+
+/* Page titles take the logo's Celestial Blue → Lavender → Signal Pink gradient */
+:root.dark:has([data-event-theme="sitcon-2027"]) main h1 {
+	background-image: linear-gradient(90deg, #a3d5ff, #c5b5ff 50%, #ff82c0);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+}
+
+:root.dark:has([data-event-theme="sitcon-2027"]) .ticket:not(.ticket-static):hover {
+	--ticket-border: #ff82c0;
+}

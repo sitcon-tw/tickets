@@ -9,7 +9,7 @@
 import { z } from "zod/v4";
 
 /** Every theme id the frontend ships. Add a new id here, then register it in `frontend/themes/registry.ts`. */
-export const EVENT_THEME_IDS = ["example"] as const;
+export const EVENT_THEME_IDS = ["sitcon-2027"] as const;
 
 /** A theme id that exists in code (used when writing). */
 export const EventThemeIdSchema = z.enum(EVENT_THEME_IDS);

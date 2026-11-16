@@ -3,4 +3,4 @@
  * Each stylesheet must scope all of its rules under :root:has([data-event-theme="<id>"]) so it only applies on that
  * event's pages. See themes/README.md.
  */
-@import "./example/theme.css";
+@import "./sitcon-2027/theme.css";
