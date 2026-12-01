@@ -1,5 +1,8 @@
 FROM node:26.12.1-slim
 ENV PORT=8080
+# Switches db-init to `prisma migrate deploy` and turns off dev-only CORS origins, rate-limit bypass and error detail.
+# The database needs a migration history first: see backend/scripts/db-baseline.ts.
+ENV NODE_ENV=production
 WORKDIR /src
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
