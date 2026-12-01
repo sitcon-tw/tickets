@@ -40,21 +40,12 @@ const REQUEST_TIMEOUT_MS = 30 * 1000; // 30 seconds timeout
 const MAX_RESPONSE_BODY_LENGTH = 1000; // Truncate response body
 
 /**
- * Generate a verification token for registration
- * SHA-256 hash of registrationId + createdAt
- */
-function generateRegistrationToken(registrationId: string, createdAt: string): string {
-	const text = registrationId + createdAt;
-	return crypto.createHash("sha256").update(text).digest("hex");
-}
-
-/**
  * Test webhook endpoint connectivity
  */
 export async function testWebhookEndpoint(url: string, authHeaderName?: string, authHeaderValue?: string): Promise<WebhookTestResponse> {
 	const testCreatedAt = new Date().toISOString();
 	const testRegistrationId = "test-registration-123";
-	const testToken = generateRegistrationToken(testRegistrationId, testCreatedAt);
+	const testToken = crypto.randomBytes(32).toString("hex");
 
 	const testPayload: WebhookPayload = {
 		notifications: [
@@ -168,7 +159,7 @@ const parseStoredPayload = (delivery: { id: string; payload: string }): WebhookP
  */
 export function buildRegistrationConfirmedNotification(
 	event: { name: Prisma.JsonValue; slug: string | null },
-	registration: { id: string; status: string; createdAt: Date; email: string; formData: string | null },
+	registration: { id: string; status: string; createdAt: Date; email: string; formData: string | null; checkInToken: string },
 	ticket: { id: string; name: Prisma.JsonValue; price: number }
 ): WebhookRegistrationConfirmedNotification {
 	const formData = parseJsonObject(registration.formData, "webhook formData");
@@ -191,7 +182,6 @@ export function buildRegistrationConfirmedNotification(
 	};
 
 	const createdAtIso = registration.createdAt.toISOString();
-	const token = generateRegistrationToken(registration.id, createdAtIso);
 
 	return {
 		type: "registration_confirmed",
@@ -202,7 +192,7 @@ export function buildRegistrationConfirmedNotification(
 			status: RegistrationStatusSchema.catch("confirmed").parse(registration.status),
 			created_at: createdAtIso,
 			email: registration.email,
-			token
+			token: registration.checkInToken
 		},
 		ticket: ticketInfo,
 		formData
@@ -214,15 +204,12 @@ export function buildRegistrationConfirmedNotification(
  */
 export function buildRegistrationCancelledNotification(
 	event: { name: Prisma.JsonValue; slug: string | null },
-	registration: { id: string; createdAt: Date; updatedAt: Date }
+	registration: { id: string; updatedAt: Date; checkInToken: string }
 ): WebhookRegistrationCancelledNotification {
 	const eventInfo: WebhookEventInfo = {
 		name: toLocalizedText(event.name),
 		slug: event.slug
 	};
-
-	// Token is based on original createdAt, not cancelled_at
-	const token = generateRegistrationToken(registration.id, registration.createdAt.toISOString());
 
 	return {
 		type: "registration_cancelled",
@@ -231,7 +218,7 @@ export function buildRegistrationCancelledNotification(
 			id: registration.id,
 			status: "cancelled",
 			cancelled_at: registration.updatedAt.toISOString(),
-			token
+			token: registration.checkInToken
 		}
 	};
 }

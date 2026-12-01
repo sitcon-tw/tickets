@@ -13,7 +13,6 @@ import { getTranslations } from "@/i18n/helpers";
 import { adminEventFormFieldsAPI, adminRegistrationsAPI } from "@/lib/api/endpoints";
 import { useHydrated } from "@/lib/hooks/useHydrated";
 import { useSelectedEventId } from "@/lib/hooks/useSelectedEventId";
-import generateHash from "@/lib/utils/hash";
 import { getLocalizedText } from "@/lib/utils/localization";
 import { toText } from "@/lib/utils/text";
 import { formatDateTime } from "@/lib/utils/timezone";
@@ -128,8 +127,7 @@ function useRegistrationsPage() {
 			}
 
 			const loaded = result.registrations;
-			const hashes = await Promise.all(loaded.map(async r => [r.id, await generateHash(r.id, r.createdAt)] as const));
-			if (requestId !== requestIdRef.current) return;
+			const hashes = loaded.map(r => [r.id, r.checkInToken ?? ""] as const);
 
 			const loadedIds = new Set(loaded.map(r => r.id));
 			setRegistrations(loaded);

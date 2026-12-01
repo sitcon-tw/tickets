@@ -35,7 +35,7 @@ type ScanResult = { kind: "success" | "already" | "cancelled" | "undone"; attend
 
 type ChangeOutcome = { ok: true; result: CheckInResult } | { ok: false; message: string };
 
-/** The token in a ticket QR code is a SHA-256 hex digest; tolerate it being wrapped in a URL or surrounded by whitespace. */
+/** The token in a ticket QR code is 64 random hex characters; tolerate it being wrapped in a URL or surrounded by whitespace. */
 function extractQrToken(scanned: string): string | undefined {
 	return scanned.match(/[a-f0-9]{64}/i)?.[0].toLowerCase();
 }

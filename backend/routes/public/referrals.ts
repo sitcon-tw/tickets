@@ -31,6 +31,21 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 			try {
 				const { regId } = request.params;
 
+				span.addEvent("auth.check_session");
+
+				const session = await auth.api.getSession({
+					headers: fromNodeHeaders(request.headers)
+				});
+
+				if (!session) {
+					span.setStatus({
+						code: SpanStatusCode.ERROR,
+						message: "Unauthorized"
+					});
+					const { response, statusCode } = unauthorizedResponse("請先登入");
+					return reply.code(statusCode).send(response);
+				}
+
 				span.addEvent("referral.fetch_registration");
 
 				const registration = await prisma.registration.findUnique({
@@ -38,7 +53,7 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 					include: { event: true }
 				});
 
-				if (!registration || registration.status !== "confirmed") {
+				if (!registration || registration.status !== "confirmed" || registration.userId !== session.user.id) {
 					span.setStatus({
 						code: SpanStatusCode.ERROR,
 						message: "Registration not found or not confirmed"
@@ -252,7 +267,8 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 				span.setAttribute("referral.successful_count", successfulReferrals.length);
 
 				const referralList = referralUsages.map(usage => ({
-					id: usage.registration.id,
+					// Usage id, not the referred person's registration id (registration ids must stay private)
+					id: usage.id,
 					status: RegistrationStatusSchema.parse(usage.registration.status),
 					ticketName: LocalizedTextSchema.parse(usage.registration.ticket.name),
 					registeredAt: usage.usedAt,
@@ -332,7 +348,6 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 
 				return successResponse({
 					isValid: isValid,
-					referrerId: referral?.registrationId || null,
 					referrerName: isValid ? referral.registration.user.name : null
 				});
 			} catch (error) {

@@ -125,6 +125,7 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 						referrer: referrer ? { id: referrer.id, email: referrer.email } : null,
 						checkedIn: reg.checkedIn,
 						checkedInAt: reg.checkedInAt,
+						checkInToken: reg.checkInToken,
 						formData: parseJsonObject(reg.formData, `admin registration list ${reg.id}`),
 						createdAt: reg.createdAt,
 						updatedAt: reg.updatedAt,

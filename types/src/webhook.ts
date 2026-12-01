@@ -160,7 +160,7 @@ export const WebhookRegistrationInfoSchema = z.object({
 	status: RegistrationStatusSchema,
 	created_at: z.string(), // ISO datetime string
 	email: z.string(),
-	token: z.string() // SHA-256 hash of registrationId + createdAt for verification
+	token: z.string() // Random per-registration check-in token (64 hex chars), same value as the QR code / OPass token
 });
 export type WebhookRegistrationInfo = z.infer<typeof WebhookRegistrationInfoSchema>;
 
@@ -171,7 +171,7 @@ export const WebhookCancelledRegistrationInfoSchema = z.object({
 	id: z.string(),
 	status: z.literal("cancelled"),
 	cancelled_at: z.string(), // ISO datetime string
-	token: z.string() // SHA-256 hash of registrationId + createdAt for verification
+	token: z.string() // Random per-registration check-in token (64 hex chars), same value as the QR code / OPass token
 });
 export type WebhookCancelledRegistrationInfo = z.infer<typeof WebhookCancelledRegistrationInfoSchema>;
 

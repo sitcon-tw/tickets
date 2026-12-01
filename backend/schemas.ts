@@ -1734,6 +1734,7 @@ export const publicReferralSchemas = {
 		params: RegIdParamSchema,
 		response: {
 			200: ReferralLinkResponseSchema,
+			401: ErrorResponseSchema,
 			404: ErrorResponseSchema,
 			500: ErrorResponseSchema
 		}

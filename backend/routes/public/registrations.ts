@@ -321,7 +321,14 @@ const publicRegistrationsRoutes: FastifyPluginAsync = async fastify => {
 				span.addEvent("dispatching_webhook");
 				const webhookNotification = buildRegistrationConfirmedNotification(
 					{ name: event.name, slug: event.slug },
-					{ id: result.id, status: result.status, createdAt: result.createdAt, email: result.email, formData: result.formData ? safeJsonStringify(result.formData, "{}", "webhook formData") : null },
+					{
+						id: result.id,
+						status: result.status,
+						createdAt: result.createdAt,
+						email: result.email,
+						formData: result.formData ? safeJsonStringify(result.formData, "{}", "webhook formData") : null,
+						checkInToken: result.checkInToken
+					},
 					{ id: ticket.id, name: ticket.name, price: ticket.price }
 				);
 				dispatchWebhook(eventId, "registration_confirmed", webhookNotification).catch(error => {
@@ -580,10 +587,11 @@ const publicRegistrationsRoutes: FastifyPluginAsync = async fastify => {
 						ticketId: reg.ticketId,
 						email: reg.email,
 						status: RegistrationStatusSchema.parse(reg.status),
-						referredBy: reg.referredBy ?? null,
 						holdExpiresAt: reg.holdExpiresAt,
 						checkedIn: reg.checkedIn,
 						checkedInAt: reg.checkedInAt,
+						// Only the owner sees this (the route requires auth and filters by userId)
+						checkInToken: reg.status === "confirmed" ? reg.checkInToken : null,
 						formData: parsedFormData,
 						createdAt: reg.createdAt,
 						updatedAt: reg.updatedAt,
@@ -1032,7 +1040,7 @@ const publicRegistrationsRoutes: FastifyPluginAsync = async fastify => {
 					span.addEvent("dispatching_webhook");
 					const cancelledNotification = buildRegistrationCancelledNotification(
 						{ name: registration.event.name, slug: registration.event.slug },
-						{ id: registration.id, createdAt: registration.createdAt, updatedAt: new Date() }
+						{ id: registration.id, updatedAt: new Date(), checkInToken: registration.checkInToken }
 					);
 					dispatchWebhook(registration.eventId, "registration_cancelled", cancelledNotification).catch(error => {
 						request.log.error({ error }, "Failed to dispatch cancellation webhook");

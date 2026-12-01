@@ -12,12 +12,6 @@ import { SpanStatusCode } from "@opentelemetry/api";
 import { LocalizedTextSchema, RegistrationStatusSchema } from "@sitcontix/types";
 import type { FastifyPluginAsync } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import crypto from "node:crypto";
-
-/** The token in an attendee's ticket QR code; the frontend derives it the same way (see success page). */
-function getQrToken(id: string, createdAt: Date): string {
-	return crypto.createHash("sha256").update(`${id}${createdAt.toISOString()}`).digest("hex");
-}
 
 const adminCheckInsRoutes: FastifyPluginAsync = async fastify => {
 	// Everyone who can be checked in (confirmed) or needs a clear "cancelled" message when their ticket is scanned
@@ -43,6 +37,7 @@ const adminCheckInsRoutes: FastifyPluginAsync = async fastify => {
 						formData: true,
 						checkedIn: true,
 						checkedInAt: true,
+						checkInToken: true,
 						createdAt: true,
 						user: { select: { name: true, phoneNumber: true } },
 						ticket: { select: { name: true } }
@@ -61,7 +56,7 @@ const adminCheckInsRoutes: FastifyPluginAsync = async fastify => {
 					status: RegistrationStatusSchema.parse(registration.status),
 					ticketName: LocalizedTextSchema.parse(registration.ticket.name),
 					formData: parseJsonObject(registration.formData, `check-in list for ${registration.id}`),
-					qrToken: getQrToken(registration.id, registration.createdAt),
+					qrToken: registration.checkInToken,
 					checkedIn: registration.checkedIn,
 					checkedInAt: registration.checkedInAt,
 					createdAt: registration.createdAt

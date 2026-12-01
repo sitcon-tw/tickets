@@ -8,7 +8,6 @@ import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { Link, useRouter } from "@/i18n/navigation";
 import { eventsAPI, referralsAPI, registrationsAPI } from "@/lib/api/endpoints";
-import generateHash from "@/lib/utils/hash";
 import { getLocalizedText } from "@/lib/utils/localization";
 import { ArrowLeft, Check, CheckCheck, Copy } from "lucide-react";
 import { useLocale } from "next-intl";
@@ -25,7 +24,7 @@ type SuccessRegistrationState = {
 	referral: ReferralState;
 	registrationId: string | null;
 	registerationTicketName: string | null;
-	registrationTime: Date | null;
+	checkInToken: string | null;
 	isCancelled: boolean;
 	checkedIn: boolean;
 	useOpass: boolean;
@@ -37,7 +36,7 @@ type SuccessRegistrationAction =
 	| {
 			type: "registrationLoaded";
 			registrationId: string;
-			registrationTime: Date;
+			checkInToken: string | null;
 			registerationTicketName: string;
 			isCancelled: boolean;
 			checkedIn: boolean;
@@ -58,7 +57,7 @@ function successRegistrationReducer(state: SuccessRegistrationState, action: Suc
 				...state,
 				pageStatus: "loaded",
 				registrationId: action.registrationId,
-				registrationTime: action.registrationTime,
+				checkInToken: action.checkInToken,
 				registerationTicketName: action.registerationTicketName,
 				isCancelled: action.isCancelled,
 				checkedIn: action.checkedIn,
@@ -213,14 +212,14 @@ function SuccessContent() {
 	const autoCheckin = searchParams.has("checkin");
 	const eventSlug = params.event as string;
 
-	const [{ pageStatus, referral, registrationId, registerationTicketName, registrationTime, isCancelled, checkedIn, useOpass, opassEventId }, dispatchRegistration] = useReducer(
+	const [{ pageStatus, referral, registrationId, registerationTicketName, checkInToken, isCancelled, checkedIn, useOpass, opassEventId }, dispatchRegistration] = useReducer(
 		successRegistrationReducer,
 		{
 			pageStatus: "loading",
 			referral: { status: "loading" },
 			registrationId: null,
 			registerationTicketName: null,
-			registrationTime: null,
+			checkInToken: null,
 			isCancelled: false,
 			checkedIn: false,
 			useOpass: true,
@@ -320,9 +319,9 @@ function SuccessContent() {
 		}
 	});
 
-	async function openQRCode(regId: string | null, regTime: Date | null) {
-		if (!regId || !regTime) return;
-		dispatchQrPopup({ type: "opened", qrValue: await generateHash(regId, regTime) });
+	function openQRCode(token: string | null | undefined) {
+		if (!token) return;
+		dispatchQrPopup({ type: "opened", qrValue: token });
 	}
 
 	function handleCopyRefCode() {
@@ -395,7 +394,7 @@ function SuccessContent() {
 			dispatchRegistration({
 				type: "registrationLoaded",
 				registrationId: eventRegistration.id,
-				registrationTime: eventRegistration.createdAt,
+				checkInToken: eventRegistration.checkInToken ?? null,
 				registerationTicketName: ticketname,
 				isCancelled: isRegistrationCancelled,
 				checkedIn: isRegistrationCancelled ? false : (eventRegistration.checkedIn ?? false)
@@ -403,7 +402,7 @@ function SuccessContent() {
 			if (isRegistrationCancelled) return;
 
 			if (autoCheckin) {
-				await openQRCode(eventRegistration.id, eventRegistration.createdAt);
+				openQRCode(eventRegistration.checkInToken);
 			}
 			try {
 				const code = (await referralsAPI.getReferralLink(eventRegistration.id)).data.referralCode;
@@ -468,8 +467,8 @@ function SuccessContent() {
 								<p>{t.copyInviteLink}</p>
 								<ReferralUrlCopyButton referral={referral} t={t} copiedUrl={copiedUrl} eventSlug={eventSlug} locale={locale} isScreenReallySmall={isScreenReallySmall} onCopy={handleCopyRefUrl} />
 								<h3 className="text-xl font-semibold mt-2">{t.qrDesc}</h3>
-								{registrationId && registrationTime && (
-									<Button onClick={() => void openQRCode(registrationId, registrationTime)} className="flex items-center gap-2 mb-2">
+								{checkInToken && (
+									<Button onClick={() => openQRCode(checkInToken)} className="flex items-center gap-2 mb-2">
 										<CheckCheck size={24} /> {t.viewQRCode}
 									</Button>
 								)}
@@ -511,7 +510,7 @@ function SuccessContent() {
 					<Lanyard position={[0, 0, 20]} gravity={[0, -40, 0]} name={registerationTicketName || undefined} anchorRef={lanyardAnchorRef} />
 				</div>
 			</div>
-			{registrationId && registrationTime && <QRCodePopup isOpen={showQRCode} onClose={() => dispatchQrPopup({ type: "closed" })} qrValue={qrValue} useOpass={useOpass} opassEventId={opassEventId} />}
+			{checkInToken && <QRCodePopup isOpen={showQRCode} onClose={() => dispatchQrPopup({ type: "closed" })} qrValue={qrValue} useOpass={useOpass} opassEventId={opassEventId} />}
 		</>
 	);
 }
