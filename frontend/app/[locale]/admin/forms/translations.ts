@@ -152,6 +152,19 @@ export function useFormsTranslations(locale: string) {
 					"zh-Hans": "使用此正则表达式验证输入内容，留空则不验证。",
 					en: "Answers are validated against this regex. Leave empty for no validation."
 				},
+				validatorMessage: { "zh-Hant": "格式錯誤時顯示的訊息", "zh-Hans": "格式错误时显示的讯息", en: "Message shown when the format is invalid" },
+				validatorMessagePlaceholderEn: {
+					"zh-Hant": "例如：Enter a 10-digit number starting with 09",
+					"zh-Hans": "例如：Enter a 10-digit number starting with 09",
+					en: "e.g. Enter a 10-digit number starting with 09"
+				},
+				validatorMessagePlaceholderZhHant: { "zh-Hant": "例如：請輸入 09 開頭的 10 碼手機號碼", "zh-Hans": "例如：請輸入 09 開頭的 10 碼手機號碼", en: "e.g. 請輸入 09 開頭的 10 碼手機號碼" },
+				validatorMessagePlaceholderZhHans: { "zh-Hant": "例如：请输入 09 开头的 10 码手机号码", "zh-Hans": "例如：请输入 09 开头的 10 码手机号码", en: "e.g. 请输入 09 开头的 10 码手机号码" },
+				validatorMessageHelp: {
+					"zh-Hant": "答案不符合正規表達式時顯示給報名者，告訴他們正確格式。未填寫的語言會顯示預設訊息。",
+					"zh-Hans": "答案不符合正则表达式时显示给报名者，告诉他们正确格式。未填写的语言会显示预设讯息。",
+					en: "Shown to attendees when their answer does not match the regex, so they know the expected format. Languages left empty show the default message."
+				},
 				promptSettings: { "zh-Hant": "自動完成提示", "zh-Hans": "自动完成提示", en: "Autocomplete suggestions" },
 				promptDescription: {
 					"zh-Hant": "每行一個建議，使用者輸入時會顯示（依使用者語言）。",
