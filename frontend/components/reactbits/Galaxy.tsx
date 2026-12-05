@@ -1,6 +1,7 @@
 // Galaxy from React Bits (https://reactbits.dev/backgrounds/galaxy).
-// One local change: pointer listeners are only added when mouseInteraction or clickWarp is on. Otherwise every pointer
-// move (including touch scrolling) woke the render loop and redrew the whole shader, even with disableAnimation.
+// Local changes: a `maxFps` prop that caps the render rate, `dpr` may go below 1, the context asks for a low-power GPU,
+// and pointer listeners are only added when mouseInteraction or clickWarp is on (otherwise every pointer move, touch
+// scrolling included, woke the render loop for nothing).
 // Copyright (c) 2026 David Haz. MIT + Commons Clause: https://github.com/DavidHDev/react-bits/blob/main/LICENSE.md
 
 "use client";
@@ -37,6 +38,8 @@ export interface GalaxyProps extends HTMLAttributes<HTMLDivElement> {
 	backgroundColor?: string;
 	opacity?: number;
 	dpr?: number;
+	/** Cap on frames rendered per second; 0 or unset renders on every animation frame */
+	maxFps?: number;
 }
 
 type Settings = {
@@ -67,6 +70,7 @@ type Settings = {
 	backgroundColor?: string;
 	opacity: number;
 	dpr?: number;
+	maxFps: number;
 };
 
 type Program = { program: WebGLProgram; uniforms: Record<string, WebGLUniformLocation | null> };
@@ -334,6 +338,7 @@ const Galaxy = ({
 	backgroundColor,
 	opacity = 1,
 	dpr,
+	maxFps = 0,
 	className = "",
 	style,
 	...rest
@@ -369,7 +374,8 @@ const Galaxy = ({
 		intro,
 		backgroundColor,
 		opacity: clamp(opacity, 0, 1),
-		dpr
+		dpr,
+		maxFps: Math.max(0, maxFps)
 	};
 	const settingsRef = useRef(settings);
 	settingsRef.current = settings;
@@ -382,7 +388,8 @@ const Galaxy = ({
 			premultipliedAlpha: true,
 			antialias: false,
 			depth: false,
-			stencil: false
+			stencil: false,
+			powerPreference: "low-power"
 		});
 		if (!container || !canvas || !gl) return undefined;
 
@@ -511,6 +518,11 @@ const Galaxy = ({
 			raf = 0;
 			if (!visible || document.hidden) return;
 			const s = settingsRef.current;
+			// Skip this frame if it comes sooner than the cap allows (with 2 ms slack for vsync jitter)
+			if (s.maxFps > 0 && last && now - last < 1000 / s.maxFps - 2) {
+				raf = requestAnimationFrame(frame);
+				return;
+			}
 			const dt = last ? clamp((now - last) / 1000, 0.0005, 0.05) : 1 / 60;
 			last = now;
 			const motion = s.disableAnimation || reduce ? 0 : 1;
@@ -552,7 +564,7 @@ const Galaxy = ({
 			const s = settingsRef.current;
 			const width = Math.max(1, container.clientWidth);
 			const height = Math.max(1, container.clientHeight);
-			const ratio = Math.min(s.dpr || window.devicePixelRatio || 1, 2);
+			const ratio = clamp(s.dpr || window.devicePixelRatio || 1, 0.25, 2);
 			canvas.width = Math.max(1, Math.round(width * ratio));
 			canvas.height = Math.max(1, Math.round(height * ratio));
 			render();
