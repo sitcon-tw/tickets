@@ -338,6 +338,30 @@
 		@apply line-through opacity-70;
 	}
 
+	/* Inline Markdown in titles (inherits the surrounding label typography) */
+	.inline-markdown a {
+		@apply text-blue-600 dark:text-blue-400;
+		@apply underline decoration-blue-600/30 dark:decoration-blue-400/30;
+		@apply hover:decoration-blue-600 dark:hover:decoration-blue-400;
+	}
+
+	.inline-markdown strong {
+		@apply font-bold;
+	}
+
+	.inline-markdown em {
+		@apply italic;
+	}
+
+	.inline-markdown del {
+		@apply line-through opacity-70;
+	}
+
+	.inline-markdown code {
+		@apply bg-gray-100 dark:bg-gray-800;
+		@apply px-1 rounded font-mono text-[0.9em];
+	}
+
 	/* Status badges */
 	.status-badge {
 		@apply px-2 py-1 rounded text-xs font-medium;

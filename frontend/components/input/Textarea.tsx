@@ -1,4 +1,4 @@
-import MarkdownContent from "@/components/MarkdownContent";
+import MarkdownContent, { InlineMarkdown } from "@/components/MarkdownContent";
 import { Label } from "@/components/ui/label";
 import { Textarea as TextareaUI } from "@/components/ui/textarea";
 import { ChangeEvent } from "react";
@@ -23,7 +23,9 @@ export default function Textarea({ label, id, required = true, rows = 4, value, 
 
 	return (
 		<div className="space-y-2">
-			<Label htmlFor={id}>{label}</Label>
+			<Label htmlFor={id}>
+				<InlineMarkdown content={label} />
+			</Label>
 			{description && (
 				<div className="text-sm text-gray-600 dark:text-gray-400 -mt-1 mb-1">
 					<MarkdownContent content={description} className="text-sm" />

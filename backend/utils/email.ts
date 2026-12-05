@@ -5,7 +5,7 @@ import { logger } from "#utils/logger";
 import { toText } from "#utils/text";
 import { SendEmailCommand, SESClient, type SESClientConfig } from "@aws-sdk/client-ses";
 import { SpanStatusCode } from "@opentelemetry/api";
-import type { CampaignResult, EmailCampaignContent, EmailRecipient, EmailSender, TargetAudienceFilters } from "@sitcontix/types";
+import { stripInlineMarkdown, type CampaignResult, type EmailCampaignContent, type EmailRecipient, type EmailSender, type TargetAudienceFilters } from "@sitcontix/types";
 import fs from "fs/promises";
 import { MailtrapClient } from "mailtrap";
 import path from "path";
@@ -239,9 +239,9 @@ export const sendRegistrationConfirmation = async (
 			const field = fieldMap.get(fieldId);
 			if (!field || !field.name) return fieldId;
 
-			if (typeof field.name === "string") return field.name;
+			if (typeof field.name === "string") return stripInlineMarkdown(field.name) || fieldId;
 			if (typeof field.name === "object" && !Array.isArray(field.name)) {
-				return toText(field.name[locale] || field.name["en"] || Object.values(field.name)[0] || fieldId);
+				return stripInlineMarkdown(toText(field.name[locale] || field.name["en"] || Object.values(field.name)[0] || fieldId)) || fieldId;
 			}
 			return fieldId;
 		};
