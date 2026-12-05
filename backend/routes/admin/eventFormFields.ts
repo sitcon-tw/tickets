@@ -12,6 +12,14 @@ import { SpanStatusCode } from "@opentelemetry/api";
 
 const componentLogger = logger.child({ component: "admin/eventFormFields" });
 
+/** Stores a localized message without blank translations; nothing left (or nothing given) clears the column. */
+const toLocalizedJson = (value: Record<string, string> | null | undefined) => {
+	const entries = Object.entries(value ?? {})
+		.map(([lang, text]) => [lang, typeof text === "string" ? text.trim() : ""] as const)
+		.filter(([, text]) => text !== "");
+	return entries.length > 0 ? (Object.fromEntries(entries) as Prisma.InputJsonValue) : Prisma.DbNull;
+};
+
 const adminEventFormFieldsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	// Create new event form field
 	fastify.post<{
@@ -33,7 +41,7 @@ const adminEventFormFieldsRoutes: FastifyPluginAsync = async (fastify, _options)
 			});
 
 			try {
-				const { eventId, order, type, validater, name, description, placeholder, required, values, filters, prompts, enableOther } = request.body;
+				const { eventId, order, type, validater, validaterMessage, name, description, placeholder, required, values, filters, prompts, enableOther } = request.body;
 
 				span.addEvent("query.event.start");
 
@@ -70,6 +78,7 @@ const adminEventFormFieldsRoutes: FastifyPluginAsync = async (fastify, _options)
 						order,
 						type,
 						validater: validater === "" ? null : (validater ?? null),
+						validaterMessage: toLocalizedJson(validaterMessage),
 						name,
 						description: description,
 						placeholder: placeholder === "" ? null : (placeholder ?? null),
@@ -219,7 +228,7 @@ const adminEventFormFieldsRoutes: FastifyPluginAsync = async (fastify, _options)
 				}
 
 				const toJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
-				const { name, description, values, filters, prompts, validater, placeholder, ...scalarUpdates } = updateData;
+				const { name, description, values, filters, prompts, validater, validaterMessage, placeholder, ...scalarUpdates } = updateData;
 
 				const data: Prisma.EventFormFieldsUpdateInput = {
 					...scalarUpdates,
@@ -227,6 +236,7 @@ const adminEventFormFieldsRoutes: FastifyPluginAsync = async (fastify, _options)
 					...(placeholder !== undefined && { placeholder: placeholder === "" ? null : placeholder }),
 					...(name && { name: toJson(name) }),
 					...("description" in updateData && { description: description ? toJson(description) : Prisma.DbNull }),
+					...("validaterMessage" in updateData && { validaterMessage: toLocalizedJson(validaterMessage) }),
 					...("values" in updateData && { values: values && values.length > 0 ? toJson(values) : Prisma.DbNull }),
 					...("filters" in updateData && { filters: filters ? toJson(filters) : Prisma.DbNull }),
 					...("prompts" in updateData && { prompts: prompts ? toJson(prompts) : Prisma.DbNull })
