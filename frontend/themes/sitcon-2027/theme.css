@@ -93,8 +93,23 @@
 /* The starfield, halftone, orbits and planets are drawn by Backdrop.tsx; see "Backdrop" below */
 :root:has([data-event-theme="sitcon-2027"]) body {
 	background-color: var(--background);
+}
+
+/*
+ * Nebula glows, on their own fixed layer. As a `background-attachment: fixed` body background they were repainted on
+ * every scroll frame; a fixed element is composited once and just stays put. Sized to the large viewport (lvh), so
+ * phones do not repaint it while the address bar slides in and out.
+ */
+:root:has([data-event-theme="sitcon-2027"]) body::before {
+	content: "";
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: -20;
+	width: 100%;
+	height: 100lvh;
+	pointer-events: none;
 	background-image: radial-gradient(60rem 36rem at 90% -10%, rgb(235 110 165 / 0.1), transparent 70%), radial-gradient(50rem 36rem at -5% 25%, rgb(0 104 183 / 0.07), transparent 70%);
-	background-attachment: fixed;
 }
 
 :root:has([data-event-theme="sitcon-2027"]) .ticket:not(.ticket-static):hover {
@@ -126,7 +141,7 @@
 }
 
 /* Nebula glows in the brand colours, behind the backdrop */
-:root.dark:has([data-event-theme="sitcon-2027"]) body {
+:root.dark:has([data-event-theme="sitcon-2027"]) body::before {
 	background-image:
 		radial-gradient(64rem 40rem at 88% -12%, rgb(255 130 192 / 0.13), transparent 70%), radial-gradient(56rem 40rem at -8% 28%, rgb(22 139 238 / 0.12), transparent 70%),
 		radial-gradient(64rem 44rem at 50% 112%, rgb(197 181 255 / 0.1), transparent 70%);
@@ -151,10 +166,16 @@
 	--sitcon27-ink: 197 181 255; /* Cosmic Lavender: orbits, labels */
 	--sitcon27-node: 255 243 227; /* Starlight Cream: orbit nodes */
 	position: fixed;
-	inset: 0;
+	top: 0;
+	left: 0;
 	z-index: -10;
+	/* The large viewport (lvh): on phones the address bar sliding in and out does not resize it, which would resize the starfield canvas */
+	width: 100%;
+	height: 100lvh;
 	overflow: hidden;
 	pointer-events: none;
+	/* For the cqw/cqh units in .sitcon27-orbit */
+	container-type: size;
 }
 
 .sitcon27-galaxy {
@@ -181,18 +202,23 @@
 	mask-image: radial-gradient(ellipse 30% 34% at 4% 62%, #000 10%, transparent 72%), radial-gradient(ellipse 22% 16% at 30% 96%, #000 0%, transparent 70%);
 }
 
-.sitcon27-orbits {
+/*
+ * One full-size <svg> per orbit, rotating about the orbit's centre. The viewBox (1600 × 900) is sliced to cover the
+ * backdrop, so a viewBox point (x, y) sits at 50% + (x − 800) × scale, where scale is the larger of width / 1600 and
+ * height / 900.
+ */
+.sitcon27-orbit {
+	--sitcon27-scale: max(100cqw / 1600, 100cqh / 900);
 	position: absolute;
 	inset: 0;
 	width: 100%;
 	height: 100%;
-}
-
-.sitcon27-orbit {
+	overflow: visible;
+	transform-origin: calc(50% + (var(--cx) - 800) * var(--sitcon27-scale)) calc(50% + (var(--cy) - 450) * var(--sitcon27-scale));
 	animation: sitcon27-orbit linear infinite;
 }
 
-.sitcon27-orbit:nth-child(2) {
+.sitcon27-orbit:nth-of-type(2) {
 	animation-direction: reverse;
 }
 
@@ -264,6 +290,14 @@
 	}
 	.sitcon27-moon {
 		opacity: 0.5;
+	}
+}
+
+/* The starfield already holds still for reduced motion (Galaxy checks the same query); hold the orbits and planets too */
+@media (prefers-reduced-motion: reduce) {
+	.sitcon27-orbit,
+	.sitcon27-planet {
+		animation: none;
 	}
 }
 
