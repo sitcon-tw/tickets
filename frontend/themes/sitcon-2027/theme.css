@@ -155,6 +155,8 @@
 	z-index: -10;
 	overflow: hidden;
 	pointer-events: none;
+	/* For the cqw/cqh units in .sitcon27-orbit */
+	container-type: size;
 }
 
 .sitcon27-galaxy {
@@ -181,18 +183,23 @@
 	mask-image: radial-gradient(ellipse 30% 34% at 4% 62%, #000 10%, transparent 72%), radial-gradient(ellipse 22% 16% at 30% 96%, #000 0%, transparent 70%);
 }
 
-.sitcon27-orbits {
+/*
+ * One full-size <svg> per orbit, rotating about the orbit's centre. The viewBox (1600 × 900) is sliced to cover the
+ * backdrop, so a viewBox point (x, y) sits at 50% + (x − 800) × scale, where scale is the larger of width / 1600 and
+ * height / 900.
+ */
+.sitcon27-orbit {
+	--sitcon27-scale: max(100cqw / 1600, 100cqh / 900);
 	position: absolute;
 	inset: 0;
 	width: 100%;
 	height: 100%;
-}
-
-.sitcon27-orbit {
+	overflow: visible;
+	transform-origin: calc(50% + (var(--cx) - 800) * var(--sitcon27-scale)) calc(50% + (var(--cy) - 450) * var(--sitcon27-scale));
 	animation: sitcon27-orbit linear infinite;
 }
 
-.sitcon27-orbit:nth-child(2) {
+.sitcon27-orbit:nth-of-type(2) {
 	animation-direction: reverse;
 }
 
@@ -264,6 +271,14 @@
 	}
 	.sitcon27-moon {
 		opacity: 0.5;
+	}
+}
+
+/* The starfield already holds still for reduced motion (Galaxy checks the same query); hold the orbits and planets too */
+@media (prefers-reduced-motion: reduce) {
+	.sitcon27-orbit,
+	.sitcon27-planet {
+		animation: none;
 	}
 }
 

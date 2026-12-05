@@ -66,3 +66,5 @@ A theme only applies on routes under `app/[locale]/[event]/`: the event page, fo
   - the halftone planets and moon from the guide (`elements/`).
 
   Light mode draws the same elements as an ink sketch on cream, after the guide's pencil-drawing version of the key visual. On phones, only the moon and one planet are kept.
+
+- **Backdrop performance:** the starfield shader is the only costly part, and its cost grows with pixels × layers × frames. `useGalaxyQuality.ts` renders it below native resolution and at 30 fps (phones: 0.75× CSS pixels, 3 layers, 24 fps), then watches the page frame rate for a few seconds and steps down a tier whenever it falls under 50 fps, ending on a still frame on the weakest devices. Each orbit is its own `<svg>` rotated with CSS, so the rotation runs on the compositor instead of repainting the SVG every frame. With `prefers-reduced-motion`, everything holds still.

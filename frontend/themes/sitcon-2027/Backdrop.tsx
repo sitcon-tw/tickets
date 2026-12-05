@@ -2,6 +2,8 @@
 
 import Galaxy from "@/components/reactbits/Galaxy";
 import { useTheme } from "next-themes";
+import { type CSSProperties } from "react";
+import { useGalaxyQuality } from "./useGalaxyQuality";
 
 /**
  * SITCON 2027 page backdrop, built from the key visual's own elements: a starfield with four-point flares (React Bits
@@ -34,6 +36,7 @@ function pointOn(o: Orbit, deg: number) {
 export default function Sitcon2027Backdrop() {
 	const { resolvedTheme } = useTheme();
 	const light = resolvedTheme === "light";
+	const quality = useGalaxyQuality();
 
 	return (
 		<div className="sitcon27-backdrop" aria-hidden="true">
@@ -55,30 +58,43 @@ export default function Sitcon2027Backdrop() {
 				mouseRepulsion={false}
 				clickWarp={false}
 				intro={false}
+				dpr={quality.dpr}
+				layers={quality.layers}
+				maxFps={quality.maxFps}
+				disableAnimation={quality.still}
 			/>
 
 			<div className="sitcon27-halftone sitcon27-halftone-a" />
 			<div className="sitcon27-halftone sitcon27-halftone-b" />
 
-			<svg className="sitcon27-orbits" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
-				{ORBITS.map((o, i) => {
-					const labelPoint = o.label && pointOn(o, o.label.at);
-					return (
-						<g key={i} className="sitcon27-orbit" style={{ transformOrigin: `${o.cx}px ${o.cy}px`, animationDuration: `${180 + i * 60}s` }}>
-							<ellipse cx={o.cx} cy={o.cy} rx={o.rx} ry={o.ry} transform={`rotate(${o.tilt} ${o.cx} ${o.cy})`} className="sitcon27-orbit-path" />
-							{o.nodes.map(deg => {
-								const p = pointOn(o, deg);
-								return <circle key={deg} cx={p.x} cy={p.y} r={deg === o.label?.at ? 7 : 5} className="sitcon27-orbit-node" />;
-							})}
-							{o.label && labelPoint && (
-								<text x={labelPoint.x + 14} y={labelPoint.y - 12} className="sitcon27-orbit-label">
-									{o.label.text}
-								</text>
-							)}
-						</g>
-					);
-				})}
-			</svg>
+			{/*
+			 * Each orbit is its own <svg>, and the CSS rotation is on that element rather than on an SVG <g>. An HTML
+			 * element's transform animation runs on the compositor; a <g> transform restyles and repaints the whole SVG
+			 * on every frame. --cx/--cy (viewBox units) let theme.css place the rotation centre on the orbit.
+			 */}
+			{ORBITS.map((o, i) => {
+				const labelPoint = o.label && pointOn(o, o.label.at);
+				return (
+					<svg
+						key={i}
+						className="sitcon27-orbit"
+						viewBox="0 0 1600 900"
+						preserveAspectRatio="xMidYMid slice"
+						style={{ "--cx": o.cx, "--cy": o.cy, animationDuration: `${180 + i * 60}s` } as CSSProperties}
+					>
+						<ellipse cx={o.cx} cy={o.cy} rx={o.rx} ry={o.ry} transform={`rotate(${o.tilt} ${o.cx} ${o.cy})`} className="sitcon27-orbit-path" />
+						{o.nodes.map(deg => {
+							const p = pointOn(o, deg);
+							return <circle key={deg} cx={p.x} cy={p.y} r={deg === o.label?.at ? 7 : 5} className="sitcon27-orbit-node" />;
+						})}
+						{o.label && labelPoint && (
+							<text x={labelPoint.x + 14} y={labelPoint.y - 12} className="sitcon27-orbit-label">
+								{o.label.text}
+							</text>
+						)}
+					</svg>
+				);
+			})}
 
 			{/* Halftone planets from the key visual. Decorative, so plain <img> without next/image optimisation. */}
 			{/* eslint-disable-next-line @next/next/no-img-element */}
