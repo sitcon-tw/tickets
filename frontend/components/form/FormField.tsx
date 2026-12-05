@@ -90,6 +90,8 @@ function FormFieldComponent({ field, value, onValueChange, pleaseSelectText, err
 							options={localizedOptions}
 							values={Array.isArray(value) ? value : undefined}
 							onValueChange={newValues => onValueChange(fieldId, newValues)}
+							enableOther={field.enableOther || undefined}
+							otherPlaceholder={field.placeholder || undefined}
 							description={fieldDescription}
 							error={error}
 							disabled={disabled}

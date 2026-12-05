@@ -226,7 +226,7 @@ export function buildFieldData(q: Question) {
 		values: typeHasOptions(q.type) ? q.options.map(({ id: _id, ...option }) => option) : [],
 		prompts: q.type === "text" ? Object.fromEntries(Object.entries(q.prompts).map(([lang, lines]) => [lang, lines.map(line => line.trim()).filter(Boolean)])) : {},
 		filters: serializeFilters(q.filters),
-		enableOther: q.type === "radio" ? q.enableOther : undefined
+		enableOther: q.type === "radio" || q.type === "checkbox" ? q.enableOther && (q.type === "radio" || q.options.length > 0) : undefined
 	};
 }
 

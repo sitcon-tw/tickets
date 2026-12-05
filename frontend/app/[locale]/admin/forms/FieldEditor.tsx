@@ -126,7 +126,7 @@ export function FieldEditor({ question, questions, eventTickets, issues, locale,
 						</section>
 					)}
 
-					{question.type === "radio" && (
+					{(question.type === "radio" || (question.type === "checkbox" && question.options.length > 0)) && (
 						<FieldGroup className="flex items-start gap-3 space-y-0">
 							<Checkbox id={`enableOther-${id}`} checked={question.enableOther} onCheckedChange={checked => update({ enableOther: checked === true })} className="mt-0.5" />
 							<div className="space-y-0.5">
