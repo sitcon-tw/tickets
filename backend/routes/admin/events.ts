@@ -27,6 +27,7 @@ const toEvent = (row: EventRow): Event => ({
 	endDate: row.endDate,
 	editDeadline: row.editDeadline,
 	ogImage: row.ogImage,
+	favicon: row.favicon,
 	landingPage: row.landingPage,
 	googleSheetsUrl: row.googleSheetsUrl,
 	isActive: row.isActive,
@@ -53,7 +54,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 				const rawBody = request.body;
 
 				const sanitizedBody = sanitizeObject(rawBody, true);
-				const { name, description, plainDescription, startDate, endDate, editDeadline, locationText, mapLink, ogImage, hideEvent, useOpass, opassEventId, theme } = sanitizedBody;
+				const { name, description, plainDescription, startDate, endDate, editDeadline, locationText, mapLink, ogImage, favicon, hideEvent, useOpass, opassEventId, theme } = sanitizedBody;
 				const slug = sanitizedBody.slug || null;
 
 				const start = new Date(startDate);
@@ -101,6 +102,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 						locationText,
 						mapLink,
 						ogImage,
+						favicon,
 						isActive: true,
 						...(hideEvent !== undefined && { hideEvent }),
 						...(useOpass !== undefined && { useOpass }),

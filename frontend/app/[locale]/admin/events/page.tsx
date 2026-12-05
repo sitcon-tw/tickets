@@ -82,6 +82,11 @@ export default function EventsPage() {
 			"zh-Hant": "請將圖片上傳至 Imgur 或 GitHub，並將圖片連結貼於此處。建議尺寸：2400x800。",
 			en: "Please upload the image to Imgur or GitHub and paste the image link here. Recommended size: 2400x800."
 		},
+		favicon: { "zh-Hant": "活動 Favicon 網址", en: "Event Favicon URL" },
+		faviconHint: {
+			"zh-Hant": "選填。活動頁面在瀏覽器分頁上顯示的圖示，留空則使用網站預設圖示。建議使用正方形的 PNG 或 SVG，尺寸至少 180x180。",
+			en: "Optional. Icon shown in the browser tab on the event pages; leave empty to use the site default. Use a square PNG or SVG, at least 180x180."
+		},
 		locationText: { "zh-Hant": "地點名稱", en: "Location Name" },
 		mapLink: { "zh-Hant": "地圖連結", en: "Map Link" },
 		mapLinkHint: {
@@ -264,6 +269,7 @@ export default function EventsPage() {
 		const slug = form.slug.trim();
 		const mapLink = form.mapLink.trim();
 		const ogImage = form.ogImage.trim();
+		const favicon = form.favicon.trim();
 		const opassEventId = form.opassEventId.trim();
 
 		const data = {
@@ -286,6 +292,7 @@ export default function EventsPage() {
 			mapLink: mapLink || undefined,
 			slug: slug || undefined,
 			ogImage: ogImage || undefined,
+			favicon: favicon || undefined,
 			startDate: fromDateTimeLocalString(form.eventStartTime),
 			endDate: fromDateTimeLocalString(form.eventEndTime),
 			editDeadline: form.editDeadline ? fromDateTimeLocalString(form.editDeadline) : null,
@@ -298,7 +305,7 @@ export default function EventsPage() {
 		try {
 			if (editingEvent) {
 				// Send "" / null (not undefined) so that clearing these fields actually clears them on the server
-				const response = await adminEventsAPI.update(editingEvent.id, { ...data, slug: slug || null, mapLink, ogImage });
+				const response = await adminEventsAPI.update(editingEvent.id, { ...data, slug: slug || null, mapLink, ogImage, favicon });
 				if (!response.success) throw new Error(response.message || t.unknownError);
 				showAlert(t.updatedSuccess, "success");
 			} else {

@@ -19,6 +19,7 @@ export type EventFormTextField =
 	| "mapLink"
 	| "slug"
 	| "ogImage"
+	| "favicon"
 	| "opassEventId";
 
 export type EventFormState = Record<EventFormTextField, string> & {
@@ -72,6 +73,7 @@ export const initialEventFormState: EventFormState = {
 	mapLink: "",
 	slug: "",
 	ogImage: "",
+	favicon: "",
 	opassEventId: "",
 	hideEvent: false,
 	useOpass: true,
@@ -113,6 +115,7 @@ export function formStateFromEvent(event: Event | null): EventFormState {
 		eventEndTime: event.endDate ? toDateTimeLocalString(event.endDate) : "",
 		editDeadline: event.editDeadline ? toDateTimeLocalString(event.editDeadline) : "",
 		ogImage: event.ogImage || "",
+		favicon: event.favicon || "",
 		hideEvent: event.hideEvent || false,
 		useOpass: event.useOpass ?? true,
 		opassEventId: event.opassEventId || "",
@@ -168,6 +171,7 @@ export const fieldTab: Record<EventFormTextField, EventTab> = {
 	mapLink: "info",
 	slug: "info",
 	ogImage: "info",
+	favicon: "info",
 	opassEventId: "info"
 };
 
@@ -199,6 +203,7 @@ export function validateEventForm(form: EventFormState, messages: ValidationMess
 	if (slug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) errors.slug = messages.slugInvalid;
 
 	if (form.ogImage.trim() && !isHttpUrl(form.ogImage.trim())) errors.ogImage = messages.urlInvalid;
+	if (form.favicon.trim() && !isHttpUrl(form.favicon.trim())) errors.favicon = messages.urlInvalid;
 	if (form.mapLink.trim() && !isHttpUrl(form.mapLink.trim())) errors.mapLink = messages.urlInvalid;
 
 	if (!form.eventStartTime) errors.eventStartTime = messages.startRequired;

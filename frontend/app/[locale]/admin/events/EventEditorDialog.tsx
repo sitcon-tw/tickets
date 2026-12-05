@@ -217,6 +217,18 @@ export function EventEditorDialog({ open, editingEvent, activeTab, form, errors,
 											/>
 										)}
 									</Field>
+									<Field id="favicon" label={t.favicon} error={errors.favicon} hint={t.faviconHint}>
+										{aria => (
+											<Input
+												id="favicon"
+												type="url"
+												value={form.favicon}
+												onChange={e => setText("favicon")(e.target.value)}
+												placeholder="https://raw.githubusercontent.com/sitcon-tw/...png"
+												{...aria}
+											/>
+										)}
+									</Field>
 								</Section>
 
 								<Section title={t.sectionSchedule} description={t.timezoneHint}>
