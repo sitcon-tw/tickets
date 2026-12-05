@@ -46,6 +46,7 @@ const publicEventsRoutes: FastifyPluginAsync = async fastify => {
 						startDate: true,
 						endDate: true,
 						ogImage: true,
+						favicon: true,
 						landingPage: true,
 						hideEvent: true,
 						useOpass: true,
