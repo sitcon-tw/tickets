@@ -12,7 +12,7 @@ import { logger } from "#utils/logger";
 import { toText } from "#utils/text";
 import { createPagination, notFoundResponse, serverErrorResponse, successPaginatedResponse, successResponse, validationErrorResponse } from "#utils/response";
 import { SpanStatusCode } from "@opentelemetry/api";
-import { LocalizedTextSchema, RegistrationStatusSchema } from "@sitcontix/types";
+import { LocalizedTextSchema, RegistrationStatusSchema, stripInlineMarkdown } from "@sitcontix/types";
 
 const componentLogger = logger.child({ component: "admin/registrations" });
 
@@ -510,7 +510,7 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 						localizedName = field.name;
 					}
 					fieldMap.set(field.id, {
-						name: localizedName,
+						name: stripInlineMarkdown(localizedName) || field.id,
 						type: field.type,
 						values: field.values
 					});
