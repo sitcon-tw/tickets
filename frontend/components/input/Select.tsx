@@ -1,4 +1,5 @@
-import MarkdownContent from "@/components/MarkdownContent";
+import MarkdownContent, { InlineMarkdown } from "@/components/MarkdownContent";
+import { stripInlineMarkdown } from "@sitcontix/types";
 import { Label } from "@/components/ui/label";
 import { getTranslations } from "@/i18n/helpers";
 import { cn } from "@/lib/utils";
@@ -128,7 +129,9 @@ export default function Select({ label, id, options, required = true, value, onC
 				if (!containerRef.current?.contains(e.relatedTarget)) close();
 			}}
 		>
-			<Label htmlFor={id}>{label}</Label>
+			<Label htmlFor={id}>
+				<InlineMarkdown content={label} />
+			</Label>
 			{description && (
 				<div className="text-sm text-gray-600 dark:text-gray-400 -mt-1 mb-1">
 					<MarkdownContent content={description} className="text-sm" />
@@ -169,7 +172,7 @@ export default function Select({ label, id, options, required = true, value, onC
 						ref={listRef}
 						id={listboxId}
 						role="listbox"
-						aria-label={label}
+						aria-label={stripInlineMarkdown(label)}
 						// Keep focus in the input while the pointer picks an option.
 						onMouseDown={e => e.preventDefault()}
 						className="bg-popover text-popover-foreground absolute z-50 mt-1 max-h-60 w-full origin-top overflow-y-auto rounded-md border p-1 shadow-md animate-in fade-in-0 zoom-in-95"

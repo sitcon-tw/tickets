@@ -1,4 +1,4 @@
-import MarkdownContent from "@/components/MarkdownContent";
+import MarkdownContent, { InlineMarkdown } from "@/components/MarkdownContent";
 import FieldError from "./FieldError";
 import { styled } from "styled-components";
 
@@ -116,7 +116,9 @@ export default function MultiCheckbox({ label, name, options, values = EMPTY_VAL
 
 	return (
 		<StyledWrapper aria-describedby={error ? errorId : undefined} disabled={disabled}>
-			<legend className="legend">{label}</legend>
+			<legend className="legend">
+				<InlineMarkdown content={label} />
+			</legend>
 			{description && (
 				<div className="text-sm text-gray-600 dark:text-gray-400 mb-2">
 					<MarkdownContent content={description} className="text-sm" />

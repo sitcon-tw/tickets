@@ -112,9 +112,9 @@ export function useFormsTranslations(locale: string) {
 				fieldName: { "zh-Hant": "欄位名稱", "zh-Hans": "栏位名称", en: "Field name" },
 				nameEnPlaceholder: { "zh-Hant": "英文名稱（必填）", "zh-Hans": "英文名称（必填）", en: "English name (required)" },
 				fieldNameHelp: {
-					"zh-Hant": "英文名稱必填且不可重複，同時作為報名資料的識別名稱。",
-					"zh-Hans": "英文名称必填且不可重复，同时作为报名数据的识别名称。",
-					en: "The English name is required and must be unique. It also identifies the answer in registration data."
+					"zh-Hant": "英文名稱必填且不可重複，同時作為報名資料的識別名稱。支援 Markdown 行內語法（粗體、斜體、連結等）。",
+					"zh-Hans": "英文名称必填且不可重复，同时作为报名数据的识别名称。支持 Markdown 行内语法（粗体、斜体、链接等）。",
+					en: "The English name is required and must be unique. It also identifies the answer in registration data. Inline Markdown (bold, italic, links…) is supported."
 				},
 				fieldType: { "zh-Hant": "欄位類型", "zh-Hans": "栏位类型", en: "Field type" },
 				typeText: { "zh-Hant": "文字輸入", "zh-Hans": "文字输入", en: "Text input" },
