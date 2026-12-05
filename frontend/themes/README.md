@@ -33,7 +33,7 @@ When an event has no cover image (`ogImage`) of its own, the event page banner u
 
 A theme can add a full-page background component: a client component in `themes/<id>/Backdrop.tsx`, registered in `themes/ThemeBackdrop.tsx`. It is code-split and loaded only on that theme's pages, so other events never download it. Render it as a `position: fixed` layer with a negative `z-index` and `pointer-events: none`. Content panels are opaque, so the backdrop shows in the margins around them.
 
-Ready-made animated backgrounds are available from [React Bits](https://reactbits.dev/backgrounds). Copy a component into `components/reactbits/` unmodified, with its attribution header; React Bits is MIT + Commons Clause, which allows use inside an application. Prefer components that respect `prefers-reduced-motion` and pause when off-screen, and use at most one WebGL canvas per page.
+Ready-made animated backgrounds are available from [React Bits](https://reactbits.dev/backgrounds). Copy a component into `components/reactbits/` unmodified, with its attribution header; React Bits is MIT + Commons Clause, which allows use inside an application. Prefer components that respect `prefers-reduced-motion` and pause when off-screen, and use at most one WebGL canvas per page. A full-screen shader that renders every frame is too heavy for phones, so render a still frame unless the motion really matters.
 
 ## Writing theme CSS
 
@@ -67,4 +67,4 @@ A theme only applies on routes under `app/[locale]/[event]/`: the event page, fo
 
   Light mode draws the same elements as an ink sketch on cream, after the guide's pencil-drawing version of the key visual. On phones, only the moon and one planet are kept.
 
-- **Backdrop performance:** the starfield shader is the only costly part, and its cost grows with pixels × layers × frames. `useGalaxyQuality.ts` renders it below native resolution and at 30 fps (phones: 0.75× CSS pixels, 3 layers, 24 fps), then watches the page frame rate for a few seconds and steps down a tier whenever it falls under 50 fps, ending on a still frame on the weakest devices. Each orbit is its own `<svg>` rotated with CSS, so the rotation runs on the compositor instead of repainting the SVG every frame. With `prefers-reduced-motion`, everything holds still.
+  The backdrop is deliberately still. The starfield shader draws one frame and only redraws on resize or a light/dark switch, and the orbits and planets do not move. When it was animated, the page dropped to a few frames per second on phones. The backdrop is sized to `100lvh` so that the phone address bar sliding in and out does not resize it and trigger a redraw. The nebula glows sit on a fixed `body::before` layer rather than a `background-attachment: fixed` background, which is repainted on every scroll.
