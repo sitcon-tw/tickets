@@ -197,7 +197,15 @@ function validateAnswer(field: FormLogicField, value: unknown, previous: unknown
 			if (allowed.length === 0) return typeof value === "boolean" ? errors : ["invalid_type"];
 			if (!Array.isArray(value) || value.some(item => typeof item !== "string")) return ["invalid_type"];
 			const stored = Array.isArray(previous) ? previous : [];
-			if ((value as string[]).some(item => !allowed.includes(item) && !stored.includes(item))) return ["invalid_option"];
+			const unknown = (value as string[]).filter(item => !allowed.includes(item) && !stored.includes(item));
+			if (unknown.length === 0) return errors;
+			// With "Other" enabled, at most one free-text answer is accepted alongside the options.
+			if (!field.enableOther || unknown.length > 1 || unknown[0].trim() === "") return ["invalid_option"];
+			if (field.validater) {
+				const result = matchesPattern(field.validater, unknown[0]);
+				if (result === "mismatch") errors.push("pattern");
+				if (result === "broken") errors.push("invalid_config");
+			}
 			return errors;
 		}
 	}
