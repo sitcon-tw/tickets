@@ -1,6 +1,7 @@
 "use client";
 
 import { FormField } from "@/components/form/FormField";
+import { InlineMarkdown } from "@/components/MarkdownContent";
 import PageSpinner from "@/components/PageSpinner";
 import Spinner from "@/components/Spinner";
 import {
@@ -437,7 +438,9 @@ function RegistrationFormSection({
 							const answer = displayAnswer(field, formData[fieldId], locale, t);
 							return (
 								<div key={fieldId} className={`min-w-0 ${field.type === "textarea" ? "sm:col-span-2" : ""}`}>
-									<div className="mb-1 text-xs font-medium uppercase tracking-wide text-(--text-secondary)">{getLocalizedText(field.name, locale)}</div>
+									<div className="mb-1 text-xs font-medium uppercase tracking-wide text-(--text-secondary)">
+										<InlineMarkdown content={getLocalizedText(field.name, locale)} />
+									</div>
 									<div className={`whitespace-pre-wrap wrap-break-word text-base ${answer === "-" ? "text-(--text-secondary)" : ""}`}>{answer}</div>
 								</div>
 							);
@@ -500,7 +503,7 @@ function MyRegistrationPageContent() {
 			return;
 		}
 
-		const messages = getFormErrorMessages(validateFormData(formFields, { ticketId: registration.ticketId, formData, now: new Date() }, registration.formData), locale);
+		const messages = getFormErrorMessages(validateFormData(formFields, { ticketId: registration.ticketId, formData, now: new Date() }, registration.formData), locale, formFields);
 		setFieldErrors(messages);
 		const firstInvalidId = formFields.find(field => messages[field.id])?.id;
 		if (firstInvalidId) {
@@ -523,7 +526,7 @@ function MyRegistrationPageContent() {
 			console.error("Save error:", error);
 			const serverErrors = getFormErrorsFromApiError(error);
 			if (serverErrors) {
-				const serverMessages = getFormErrorMessages(serverErrors, locale);
+				const serverMessages = getFormErrorMessages(serverErrors, locale, formFields);
 				setFieldErrors(serverMessages);
 				showAlert(t.checkFields, "error");
 				const firstServerError = formFields.find(field => serverMessages[field.id])?.id;

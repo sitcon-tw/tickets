@@ -167,6 +167,7 @@ model EventFormFields {
   order       Int      // order of the field in the form
   type        String   // text, textarea, select, checkbox, radio
   validater   String?  // regex pattern for validation
+  validaterMessage Json? // Localized message shown when the validater pattern does not match: {"en": "...", "zh-Hant": "..."}
   name        Json     // Localized: {"en": "Field Name", "zh": "欄位名稱"}
   description Json?    // Localized: {"en": "Description", "zh": "描述"}
   placeholder String?

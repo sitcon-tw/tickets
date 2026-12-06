@@ -3,7 +3,7 @@
  * and whether the answers are valid. Pure functions only; the clock is injected so both sides can use real instants.
  */
 
-import type { FormFieldType } from "./common.js";
+import type { FormFieldType, LocalizedText } from "./common.js";
 import { FieldFilterSchema, type FieldFilter, type FilterCondition, type FormFieldOption } from "./form.js";
 
 /** The parts of a form field that the logic needs (satisfied by both the public and the admin field shapes). */
@@ -12,6 +12,8 @@ export interface FormLogicField {
 	type: FormFieldType;
 	required: boolean;
 	validater?: string | null;
+	/** Localized message to show instead of the default one when `validater` does not match. */
+	validaterMessage?: LocalizedText | null;
 	options?: FormFieldOption[] | null;
 	enableOther?: boolean | null;
 	filters?: unknown;
@@ -21,6 +23,15 @@ export type FormAnswers = Record<string, unknown>;
 
 export type FormErrorCode = "required" | "invalid_type" | "invalid_option" | "pattern" | "invalid_config";
 export type FormErrors = Record<string, FormErrorCode[]>;
+
+/**
+ * The organizer's message for a `pattern` error in the given locale, or undefined when none is set for that locale
+ * (callers then fall back to their default message). Blank messages count as not set.
+ */
+export function getValidaterMessage(field: Pick<FormLogicField, "validaterMessage">, locale: string): string | undefined {
+	const message = field.validaterMessage?.[locale];
+	return typeof message === "string" && message.trim() !== "" ? message.trim() : undefined;
+}
 
 export interface FormLogicContext {
 	ticketId: string;

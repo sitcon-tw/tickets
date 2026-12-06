@@ -151,6 +151,17 @@ export function FieldEditor({ question, questions, eventTickets, issues, locale,
 								onChange={e => update({ validater: e.target.value })}
 								className="h-9 font-mono text-sm"
 							/>
+							{question.validater.trim() && (
+								<LocalizedInputs
+									id={`validaterMessage-${id}`}
+									label={t.validatorMessage}
+									className="pt-2"
+									values={question.validaterMessage}
+									onChange={(lang: LangKey, value) => update({ validaterMessage: { ...question.validaterMessage, [lang]: value } })}
+									placeholders={{ en: t.validatorMessagePlaceholderEn, "zh-Hant": t.validatorMessagePlaceholderZhHant, "zh-Hans": t.validatorMessagePlaceholderZhHans }}
+									helper={t.validatorMessageHelp}
+								/>
+							)}
 						</section>
 					)}
 

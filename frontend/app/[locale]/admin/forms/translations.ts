@@ -112,9 +112,9 @@ export function useFormsTranslations(locale: string) {
 				fieldName: { "zh-Hant": "欄位名稱", "zh-Hans": "栏位名称", en: "Field name" },
 				nameEnPlaceholder: { "zh-Hant": "英文名稱（必填）", "zh-Hans": "英文名称（必填）", en: "English name (required)" },
 				fieldNameHelp: {
-					"zh-Hant": "英文名稱必填且不可重複，同時作為報名資料的識別名稱。",
-					"zh-Hans": "英文名称必填且不可重复，同时作为报名数据的识别名称。",
-					en: "The English name is required and must be unique. It also identifies the answer in registration data."
+					"zh-Hant": "英文名稱必填且不可重複，同時作為報名資料的識別名稱。支援 Markdown 行內語法（粗體、斜體、連結等）。",
+					"zh-Hans": "英文名称必填且不可重复，同时作为报名数据的识别名称。支持 Markdown 行内语法（粗体、斜体、链接等）。",
+					en: "The English name is required and must be unique. It also identifies the answer in registration data. Inline Markdown (bold, italic, links…) is supported."
 				},
 				fieldType: { "zh-Hant": "欄位類型", "zh-Hans": "栏位类型", en: "Field type" },
 				typeText: { "zh-Hant": "文字輸入", "zh-Hans": "文字输入", en: "Text input" },
@@ -151,6 +151,19 @@ export function useFormsTranslations(locale: string) {
 					"zh-Hant": "使用此正規表達式驗證輸入內容，留空則不驗證。",
 					"zh-Hans": "使用此正则表达式验证输入内容，留空则不验证。",
 					en: "Answers are validated against this regex. Leave empty for no validation."
+				},
+				validatorMessage: { "zh-Hant": "格式錯誤時顯示的訊息", "zh-Hans": "格式错误时显示的讯息", en: "Message shown when the format is invalid" },
+				validatorMessagePlaceholderEn: {
+					"zh-Hant": "例如：Enter a 10-digit number starting with 09",
+					"zh-Hans": "例如：Enter a 10-digit number starting with 09",
+					en: "e.g. Enter a 10-digit number starting with 09"
+				},
+				validatorMessagePlaceholderZhHant: { "zh-Hant": "例如：請輸入 09 開頭的 10 碼手機號碼", "zh-Hans": "例如：請輸入 09 開頭的 10 碼手機號碼", en: "e.g. 請輸入 09 開頭的 10 碼手機號碼" },
+				validatorMessagePlaceholderZhHans: { "zh-Hant": "例如：请输入 09 开头的 10 码手机号码", "zh-Hans": "例如：请输入 09 开头的 10 码手机号码", en: "e.g. 请输入 09 开头的 10 码手机号码" },
+				validatorMessageHelp: {
+					"zh-Hant": "答案不符合正規表達式時顯示給報名者，告訴他們正確格式。未填寫的語言會顯示預設訊息。",
+					"zh-Hans": "答案不符合正则表达式时显示给报名者，告诉他们正确格式。未填写的语言会显示预设讯息。",
+					en: "Shown to attendees when their answer does not match the regex, so they know the expected format. Languages left empty show the default message."
 				},
 				promptSettings: { "zh-Hant": "自動完成提示", "zh-Hans": "自动完成提示", en: "Autocomplete suggestions" },
 				promptDescription: {

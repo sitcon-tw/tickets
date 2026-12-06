@@ -268,6 +268,7 @@ export const adminEventFormFieldsAPI = {
 		placeholder?: string;
 		required?: boolean;
 		validater?: string;
+		validaterMessage?: LocalizedText;
 		values?: LocalizedText[];
 	}) => apiClient.post("/api/admin/event-form-fields", data, ApiResponseSchema(EventFormFieldSchema)),
 

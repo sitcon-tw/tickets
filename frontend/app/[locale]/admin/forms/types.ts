@@ -1,5 +1,5 @@
 import { fromDateTimeLocalString, toDateTimeLocalString } from "@/lib/utils/timezone";
-import type { EventFormField, FieldFilter, FormFieldOption, FormFieldType, LocalizedText } from "@sitcontix/types";
+import { stripInlineMarkdown, type EventFormField, type FieldFilter, type FormFieldOption, type FormFieldType, type LocalizedText } from "@sitcontix/types";
 
 export const LANGS = [
 	{ key: "en", short: "EN", label: "English" },
@@ -47,6 +47,8 @@ export type Question = {
 	descriptionZhHans: string;
 	placeholder: string;
 	validater: string;
+	/** Message shown to attendees when their answer does not match `validater`, per language (blank = default message). */
+	validaterMessage: Record<LangKey, string>;
 	options: QuestionOption[];
 	prompts: Record<string, string[]>;
 	filters?: FieldFilterState;
@@ -103,6 +105,10 @@ function toLocalInput(value: Date | string | undefined): string | undefined {
 	return Number.isNaN(date.getTime()) ? undefined : toDateTimeLocalString(date);
 }
 
+function toLangRecord(value: LocalizedText | null | undefined): Record<LangKey, string> {
+	return { en: value?.["en"] || "", "zh-Hant": value?.["zh-Hant"] || "", "zh-Hans": value?.["zh-Hans"] || "" };
+}
+
 /** Converts an API form field into editable state. */
 export function fieldToQuestion(field: EventFormField, id: string = field.id): Question {
 	const name: LocalizedText = typeof field.name === "object" && field.name !== null ? field.name : { en: String(field.name ?? "") };
@@ -134,6 +140,7 @@ export function fieldToQuestion(field: EventFormField, id: string = field.id): Q
 		descriptionZhHans: description["zh-Hans"] || "",
 		placeholder: field.placeholder || "",
 		validater: field.validater || "",
+		validaterMessage: toLangRecord(field.validaterMessage),
 		options: parseOptions(field),
 		prompts: parsePrompts(field),
 		filters,
@@ -177,6 +184,7 @@ export function createBlankQuestion(existing: Question[], defaults: { en: string
 		descriptionZhHans: "",
 		placeholder: "",
 		validater: "",
+		validaterMessage: toLangRecord(null),
 		options: [],
 		prompts: {},
 		enableOther: false
@@ -198,8 +206,9 @@ export function duplicateQuestion(source: Question, existing: Question[], suffix
 	};
 }
 
+/** Plain-text title for editor lists, selects and dialogs (inline Markdown is stripped). */
 export function getQuestionTitle(q: Question, locale: string, fallback = ""): string {
-	return ((locale === "zh-Hant" && q.labelZhHant) || (locale === "zh-Hans" && q.labelZhHans) || q.labelEn || q.labelZhHant || q.labelZhHans || fallback).trim() || fallback;
+	return stripInlineMarkdown((locale === "zh-Hant" && q.labelZhHant) || (locale === "zh-Hans" && q.labelZhHans) || q.labelEn || q.labelZhHant || q.labelZhHans || fallback) || fallback;
 }
 
 export function serializeFilters(filters: FieldFilterState | undefined): FieldFilter | undefined {
@@ -216,13 +225,16 @@ export function serializeFilters(filters: FieldFilterState | undefined): FieldFi
 
 /** Body shared by create and update requests. */
 export function buildFieldData(q: Question) {
+	const hasValidater = q.type === "text" || q.type === "textarea";
+	const validaterMessage: LocalizedText = hasValidater && q.validater.trim() ? { ...q.validaterMessage } : {};
 	return {
 		type: q.type,
 		name: { en: q.labelEn, "zh-Hant": q.labelZhHant, "zh-Hans": q.labelZhHans },
 		description: { en: q.descriptionEn, "zh-Hant": q.descriptionZhHant, "zh-Hans": q.descriptionZhHans },
 		placeholder: q.placeholder,
 		required: q.required,
-		validater: q.type === "text" || q.type === "textarea" ? q.validater : "",
+		validater: hasValidater ? q.validater : "",
+		validaterMessage,
 		values: typeHasOptions(q.type) ? q.options.map(({ id: _id, ...option }) => option) : [],
 		prompts: q.type === "text" ? Object.fromEntries(Object.entries(q.prompts).map(([lang, lines]) => [lang, lines.map(line => line.trim()).filter(Boolean)])) : {},
 		filters: serializeFilters(q.filters),
@@ -242,6 +254,7 @@ export function questionToEventFormField(q: Question, eventId: string, order: nu
 		placeholder: data.placeholder || null,
 		required: data.required,
 		validater: data.validater || null,
+		validaterMessage: Object.values(data.validaterMessage).some(text => text.trim()) ? data.validaterMessage : null,
 		values: data.values,
 		options: data.values,
 		filters: data.filters ?? null,

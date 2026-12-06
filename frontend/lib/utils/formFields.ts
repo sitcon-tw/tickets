@@ -1,7 +1,7 @@
 import { getTranslations } from "@/i18n/helpers";
 import { normalizeFormFieldOption } from "@/lib/utils/localization";
 import { ApiResponseError } from "@/lib/types/client";
-import type { FormErrorCode, FormErrors, FormFieldOption, LocalizedText, TicketFormField } from "@sitcontix/types";
+import { getValidaterMessage, type FormErrorCode, type FormErrors, type FormFieldOption, type FormLogicField, type LocalizedText, type TicketFormField } from "@sitcontix/types";
 
 export type RawTicketFormField = Omit<TicketFormField, "eventId" | "options"> &
 	Partial<Pick<TicketFormField, "eventId">> & {
@@ -66,12 +66,19 @@ const formErrorTranslations = {
 
 const formErrorCodes = new Set<string>(Object.keys(formErrorTranslations));
 
-/** The first error of each field as a message in the given locale. */
-export function getFormErrorMessages(errors: FormErrors, locale: string): Record<string, string> {
+/**
+ * The first error of each field as a message in the given locale. A `pattern` error uses the field's custom
+ * `validaterMessage` for that locale when one is set, and the default message otherwise.
+ */
+export function getFormErrorMessages(errors: FormErrors, locale: string, fields: ReadonlyArray<Pick<FormLogicField, "id" | "validaterMessage">> = []): Record<string, string> {
 	const t = getTranslations(locale, formErrorTranslations);
+	const fieldsById = new Map(fields.map(field => [field.id, field]));
 	const messages: Record<string, string> = {};
 	for (const [fieldId, codes] of Object.entries(errors)) {
-		if (codes[0]) messages[fieldId] = t[codes[0]];
+		const code = codes[0];
+		if (!code) continue;
+		const field = fieldsById.get(fieldId);
+		messages[fieldId] = (code === "pattern" && field && getValidaterMessage(field, locale)) || t[code];
 	}
 	return messages;
 }
