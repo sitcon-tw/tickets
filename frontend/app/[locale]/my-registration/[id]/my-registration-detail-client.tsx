@@ -500,7 +500,7 @@ function MyRegistrationPageContent() {
 			return;
 		}
 
-		const messages = getFormErrorMessages(validateFormData(formFields, { ticketId: registration.ticketId, formData, now: new Date() }, registration.formData), locale);
+		const messages = getFormErrorMessages(validateFormData(formFields, { ticketId: registration.ticketId, formData, now: new Date() }, registration.formData), locale, formFields);
 		setFieldErrors(messages);
 		const firstInvalidId = formFields.find(field => messages[field.id])?.id;
 		if (firstInvalidId) {
@@ -523,7 +523,7 @@ function MyRegistrationPageContent() {
 			console.error("Save error:", error);
 			const serverErrors = getFormErrorsFromApiError(error);
 			if (serverErrors) {
-				const serverMessages = getFormErrorMessages(serverErrors, locale);
+				const serverMessages = getFormErrorMessages(serverErrors, locale, formFields);
 				setFieldErrors(serverMessages);
 				showAlert(t.checkFields, "error");
 				const firstServerError = formFields.find(field => serverMessages[field.id])?.id;

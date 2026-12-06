@@ -500,7 +500,7 @@ export default function FormPage() {
 		setNow(submitTime);
 		const context = { ticketId, formData, now: submitTime };
 
-		const messages = getFormErrorMessages(validateFormData(formFields, context), locale);
+		const messages = getFormErrorMessages(validateFormData(formFields, context), locale, formFields);
 		const missingTerms = !agreeToTerms;
 		setFieldErrors(messages);
 		setTermsError(missingTerms ? t.termsRequired : undefined);
@@ -543,7 +543,7 @@ export default function FormPage() {
 				// The server disagrees with this form (validation rules or a time window changed meanwhile).
 				const refreshed = new Date();
 				setNow(refreshed);
-				const messagesFromServer = getFormErrorMessages(serverErrors, locale);
+				const messagesFromServer = getFormErrorMessages(serverErrors, locale, formFields);
 				const refreshedVisible = getVisibleFieldIds(formFields, { ticketId, formData, now: refreshed });
 				const shown = formFields.filter(field => messagesFromServer[field.id] && refreshedVisible.has(field.id));
 				setFieldErrors(messagesFromServer);
