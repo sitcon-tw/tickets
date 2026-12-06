@@ -21,6 +21,7 @@ export const EventSchema = z.object({
 	endDate: z.coerce.date(),
 	editDeadline: z.coerce.date().nullable().optional(),
 	ogImage: z.string().nullable().optional(),
+	favicon: z.string().nullable().optional(),
 	landingPage: z.string().nullable().optional(),
 	googleSheetsUrl: z.string().nullable().optional(),
 	isActive: z.boolean(),
@@ -58,6 +59,7 @@ export const PublicEventListItemSchema = EventSchema.pick({
 	startDate: true,
 	endDate: true,
 	ogImage: true,
+	favicon: true,
 	useOpass: true,
 	opassEventId: true
 }).extend({
@@ -90,6 +92,7 @@ export const EventCreateRequestSchema = z.object({
 	locationText: LocalizedTextSchema.optional(),
 	mapLink: z.string().optional(),
 	ogImage: z.string().optional(),
+	favicon: z.string().optional(),
 	hideEvent: z.boolean().optional(),
 	useOpass: z.boolean().optional(),
 	opassEventId: z.string().nullable().optional(),
@@ -115,6 +118,7 @@ export const EventUpdateRequestSchema = z.object({
 	locationText: LocalizedTextSchema.optional(),
 	mapLink: z.string().optional(),
 	ogImage: z.string().optional(),
+	favicon: z.string().optional(),
 	isActive: z.boolean().optional(),
 	hideEvent: z.boolean().optional(),
 	useOpass: z.boolean().optional(),

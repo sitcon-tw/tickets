@@ -24,10 +24,13 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 		const eventName = getMetadataText(foundEvent.name, locale, "SITCON Event");
 		const eventDescription = getMetadataText(foundEvent.plainDescription || foundEvent.description, locale, `Register for ${eventName}`);
 		const ogImageUrl = foundEvent.ogImage;
+		const faviconUrl = foundEvent.favicon;
 
 		return {
 			title: `${eventName} - ${siteName}`,
 			description: eventDescription,
+			// Replaces the site icon from the root layout on every page of this event
+			...(faviconUrl && { icons: { icon: faviconUrl, apple: faviconUrl } }),
 			openGraph: {
 				title: eventName,
 				description: eventDescription,

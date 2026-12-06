@@ -131,6 +131,7 @@ model Event {
   endDate     DateTime
   editDeadline DateTime? // Deadline for users to edit registration form (must be before startDate)
   ogImage     String?
+  favicon     String?  // Icon shown in the browser tab on the event pages; null = site default
   landingPage String?  // JSON content
   googleSheetsUrl String? // Google Sheets URL for data export
   googleSheetsAutoSync Boolean @default(false) // Keep the sheet in sync with registrations automatically
