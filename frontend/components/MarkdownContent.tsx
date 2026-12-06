@@ -17,7 +17,15 @@ function safeUrl(url: string | undefined) {
 	}
 }
 
-function InlineTokens({ tokens, fallback, keyPrefix }: { tokens: MarkdownToken[] | undefined; fallback: string; keyPrefix: string }): React.ReactNode {
+type InlineTokensProps = {
+	tokens: MarkdownToken[] | undefined;
+	fallback: string;
+	keyPrefix: string;
+	/** Compact mode for titles: images render as their alt text and links open in a new tab. */
+	compact?: boolean;
+};
+
+function InlineTokens({ tokens, fallback, keyPrefix, compact = false }: InlineTokensProps): React.ReactNode {
 	if (!tokens) return fallback;
 
 	return tokens.map((token, index) => {
@@ -29,13 +37,13 @@ function InlineTokens({ tokens, fallback, keyPrefix }: { tokens: MarkdownToken[]
 			case "strong":
 				return (
 					<strong key={key}>
-						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} />
+						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} compact={compact} />
 					</strong>
 				);
 			case "em":
 				return (
 					<em key={key}>
-						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} />
+						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} compact={compact} />
 					</em>
 				);
 			case "codespan":
@@ -45,23 +53,24 @@ function InlineTokens({ tokens, fallback, keyPrefix }: { tokens: MarkdownToken[]
 			case "del":
 				return (
 					<del key={key}>
-						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} />
+						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} compact={compact} />
 					</del>
 				);
 			case "link": {
 				const href = safeUrl(token.href);
 				return href ? (
-					<a key={key} href={href}>
-						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} />
+					<a key={key} href={href} {...(compact ? { target: "_blank", rel: "noopener noreferrer" } : {})}>
+						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} compact={compact} />
 					</a>
 				) : (
 					<span key={key}>
-						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} />
+						<InlineTokens tokens={token.tokens} fallback={token.text} keyPrefix={key} compact={compact} />
 					</span>
 				);
 			}
 			case "image": {
 				const src = safeUrl(token.href);
+				if (compact) return token.text;
 				return src ? <Image key={key} src={src} alt={token.text || ""} title={token.title || undefined} width={800} height={450} unoptimized /> : token.text;
 			}
 			default:
@@ -150,6 +159,23 @@ function BlockTokens({ tokens, keyPrefix = "md" }: { tokens: MarkdownToken[] | u
 				return "text" in token && typeof token.text === "string" ? <p key={key}>{token.text}</p> : token.raw;
 		}
 	});
+}
+
+const INLINE_OPTIONS = { gfm: true, breaks: true, pedantic: false } as const;
+
+/**
+ * Renders a single-line title (e.g. a form field name) with inline Markdown only:
+ * bold, italic, strikethrough, code, links and line breaks. Block syntax such as
+ * headings or lists is shown as literal text so titles keep their layout.
+ */
+export function InlineMarkdown({ content, className }: { content: string; className?: string }) {
+	const tokens = useMemo(() => (content ? (marked.Lexer.lexInline(content, INLINE_OPTIONS) as MarkdownToken[]) : []), [content]);
+
+	return (
+		<span className={className ? `inline-markdown ${className}` : "inline-markdown"}>
+			<InlineTokens tokens={tokens} fallback={content} keyPrefix="imd" compact />
+		</span>
+	);
 }
 
 export default function MarkdownContent({ content, className = "" }: MarkdownContentProps) {

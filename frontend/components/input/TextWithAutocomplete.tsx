@@ -1,6 +1,6 @@
 "use client";
 
-import MarkdownContent from "@/components/MarkdownContent";
+import MarkdownContent, { InlineMarkdown } from "@/components/MarkdownContent";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import FieldError from "./FieldError";
@@ -99,7 +99,9 @@ function TextWithAutocompleteComponent({ label, id, required = true, value, onCh
 
 	return (
 		<div className="space-y-2 relative">
-			<Label htmlFor={id}>{label}</Label>
+			<Label htmlFor={id}>
+				<InlineMarkdown content={label} />
+			</Label>
 			{description && (
 				<div className="text-sm text-gray-600 dark:text-gray-400 -mt-1 mb-1">
 					<MarkdownContent content={description} className="text-sm" />

@@ -1,5 +1,5 @@
 import { fromDateTimeLocalString, toDateTimeLocalString } from "@/lib/utils/timezone";
-import type { EventFormField, FieldFilter, FormFieldOption, FormFieldType, LocalizedText } from "@sitcontix/types";
+import { stripInlineMarkdown, type EventFormField, type FieldFilter, type FormFieldOption, type FormFieldType, type LocalizedText } from "@sitcontix/types";
 
 export const LANGS = [
 	{ key: "en", short: "EN", label: "English" },
@@ -206,8 +206,9 @@ export function duplicateQuestion(source: Question, existing: Question[], suffix
 	};
 }
 
+/** Plain-text title for editor lists, selects and dialogs (inline Markdown is stripped). */
 export function getQuestionTitle(q: Question, locale: string, fallback = ""): string {
-	return ((locale === "zh-Hant" && q.labelZhHant) || (locale === "zh-Hans" && q.labelZhHans) || q.labelEn || q.labelZhHant || q.labelZhHans || fallback).trim() || fallback;
+	return stripInlineMarkdown((locale === "zh-Hant" && q.labelZhHant) || (locale === "zh-Hans" && q.labelZhHans) || q.labelEn || q.labelZhHant || q.labelZhHans || fallback) || fallback;
 }
 
 export function serializeFilters(filters: FieldFilterState | undefined): FieldFilter | undefined {
