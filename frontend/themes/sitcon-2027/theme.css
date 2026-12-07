@@ -11,20 +11,13 @@
  * Every rule is scoped under :root:has([data-event-theme="sitcon-2027"]); see themes/README.md.
  */
 
-/* 俐方體11號 (Cubic 11), self-hosted. Licence: public/themes/sitcon-2027/fonts/Cubic_11-OFL.txt */
-@font-face {
-	font-family: "SITCON27 Cubic 11";
-	src: url("/themes/sitcon-2027/fonts/Cubic_11.woff2") format("woff2");
-	font-display: swap;
-}
-
 /* ---------- Shared (both modes) ---------- */
 
 :root:has([data-event-theme="sitcon-2027"]) {
 	/* Font stacks. The --sitcon27-font-* variables hold next/font family names, set by EventTheme. */
 	--sitcon27-sans: var(--sitcon27-font-sans, system-ui), system-ui, -apple-system, "Segoe UI", sans-serif;
-	/* Space Mono has no CJK glyphs, so Chinese characters in titles fall through to Cubic 11 */
-	--sitcon27-display: var(--sitcon27-font-mono, ui-monospace), "SITCON27 Cubic 11", var(--sitcon27-sans);
+	/* Space Mono has no CJK glyphs, so Chinese characters in titles fall through to the sans stack */
+	--sitcon27-display: var(--sitcon27-font-mono, ui-monospace), var(--sitcon27-sans);
 
 	/*
 	 * Tailwind's gray scale, re-tinted from neutral to the key visual's violet-black (sampled hue ≈ 285–295). Much of

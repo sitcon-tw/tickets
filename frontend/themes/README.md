@@ -57,7 +57,7 @@ A theme only applies on routes under `app/[locale]/[event]/`: the event page, fo
 ## sitcon-2027
 
 - **Colours:** the guide's screen (RGB) palette. Dark-mode backgrounds and surfaces are sampled from the key visual's darks, a near-black violet (`#06030e`, `#100c25`, `#1f1c3d`). In light mode, where a screen colour is too pale to read on cream, the guide's print (CMYK) value is used instead, for example Orbit Blue `#0068B7`. The other neutral steps (re-tinted grays, card and border shades) are derived from the palette; they aren't specified in the guide.
-- **Fonts:** Space Mono (English titles and numbers) and Noto Sans TC (body text) via `next/font/google`. 俐方體11號 / Cubic 11 (Chinese titles) is self-hosted from [ACh-K/Cubic-11](https://github.com/ACh-K/Cubic-11) v1.500 under its OFL licence.
+- **Fonts:** Space Mono (English titles and numbers) and Noto Sans TC (body text) via `next/font/google`.
 - **Cover:** `kv.webp`, a 2400×1200 version of the final RGB key visual (`RGB.png`, without the logo).
 - **Backdrop** (`Backdrop.tsx`), built from the key visual's own elements:
   - a starfield with four-point flares in the brand colours (React Bits [Galaxy](https://reactbits.dev/backgrounds/galaxy));
