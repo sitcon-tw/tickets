@@ -1,4 +1,5 @@
-import MarkdownContent from "@/components/MarkdownContent";
+import MarkdownContent, { InlineMarkdown } from "@/components/MarkdownContent";
+import { stripInlineMarkdown } from "@sitcontix/types";
 import { getTranslations } from "@/i18n/helpers";
 import { useLocale } from "next-intl";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
@@ -179,7 +180,9 @@ export default function Radio({ label, name, options, required = true, value = "
 
 	return (
 		<StyledWrapper disabled={disabled} aria-describedby={error ? errorId : undefined}>
-			<legend className="legend">{label}</legend>
+			<legend className="legend">
+				<InlineMarkdown content={label} />
+			</legend>
 			{description && (
 				<div className="text-sm text-gray-600 dark:text-gray-400 mb-2">
 					<MarkdownContent content={description} className="text-sm" />
@@ -212,7 +215,7 @@ export default function Radio({ label, name, options, required = true, value = "
 								<Input
 									ref={otherInputRef}
 									type="text"
-									aria-label={`${label} (${t.other})`}
+									aria-label={`${stripInlineMarkdown(label)} (${t.other})`}
 									placeholder={otherPlaceholder}
 									value={otherText}
 									onChange={changeOtherText}

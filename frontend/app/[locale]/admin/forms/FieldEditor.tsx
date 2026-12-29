@@ -127,7 +127,7 @@ export function FieldEditor({ question, questions, eventTickets, issues, locale,
 						</section>
 					)}
 
-					{question.type === "radio" && (
+					{(question.type === "radio" || (question.type === "checkbox" && question.options.length > 0)) && (
 						<FieldGroup className="flex items-start gap-3 space-y-0">
 							<Checkbox id={`enableOther-${id}`} checked={question.enableOther} onCheckedChange={checked => update({ enableOther: checked === true })} className="mt-0.5" />
 							<div className="space-y-0.5">
@@ -152,6 +152,17 @@ export function FieldEditor({ question, questions, eventTickets, issues, locale,
 								onChange={e => update({ validater: e.target.value })}
 								className="h-9 font-mono text-sm"
 							/>
+							{question.validater.trim() && (
+								<LocalizedInputs
+									id={`validaterMessage-${id}`}
+									label={t.validatorMessage}
+									className="pt-2"
+									values={question.validaterMessage}
+									onChange={(lang: LangKey, value) => update({ validaterMessage: { ...question.validaterMessage, [lang]: value } })}
+									placeholders={{ en: t.validatorMessagePlaceholderEn, "zh-Hant": t.validatorMessagePlaceholderZhHant }}
+									helper={t.validatorMessageHelp}
+								/>
+							)}
 						</section>
 					)}
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getVisibleFieldIds, isEmptyAnswer, normalizeFilter, pruneFormData, validateFormData, type FormLogicField } from "../src/formLogic";
+import { getValidaterMessage, getVisibleFieldIds, isEmptyAnswer, normalizeFilter, pruneFormData, validateFormData, type FormLogicField } from "../src/formLogic";
 
 const now = new Date("2026-06-01T12:00:00Z");
 
@@ -156,11 +156,41 @@ describe("validateFormData", () => {
 		expect(validateFormData([{ ...radio, enableOther: false }], ctx({ r: "custom" }))).toEqual({ r: ["invalid_option"] });
 	});
 
+	it("allows one free-text answer for a checkbox with enableOther", () => {
+		const multi = field("m", { type: "checkbox", options: [{ en: "A" }, { en: "B" }], enableOther: true });
+		expect(validateFormData([multi], ctx({ m: ["A", "something else"] }))).toEqual({});
+		expect(validateFormData([multi], ctx({ m: ["something else"] }))).toEqual({});
+		expect(validateFormData([multi], ctx({ m: ["A", "one", "two"] }))).toEqual({ m: ["invalid_option"] });
+		expect(validateFormData([multi], ctx({ m: ["A", "  "] }))).toEqual({ m: ["invalid_option"] });
+		expect(validateFormData([multi], ctx({ m: "custom" }))).toEqual({ m: ["invalid_type"] });
+		expect(validateFormData([{ ...multi, validater: "^\\d+$" }], ctx({ m: ["A", "abc"] }))).toEqual({ m: ["pattern"] });
+		expect(validateFormData([{ ...multi, validater: "^\\d+$" }], ctx({ m: ["A", "123"] }))).toEqual({});
+		expect(validateFormData([{ ...multi, validater: "(" }], ctx({ m: ["custom"] }))).toEqual({ m: ["invalid_config"] });
+		expect(validateFormData([{ ...multi, enableOther: false }], ctx({ m: ["A", "custom"] }))).toEqual({ m: ["invalid_option"] });
+		// A grandfathered stored value does not use up the single free-text slot.
+		expect(validateFormData([multi], ctx({ m: ["Gone", "custom"] }), { m: ["Gone"] })).toEqual({});
+	});
+
 	it("does not reject an unchanged stored answer whose option was removed, but still rejects a changed one", () => {
 		expect(validateFormData([select], ctx({ s: "Old option" }), { s: "Old option" })).toEqual({});
 		expect(validateFormData([select], ctx({ s: "Other old" }), { s: "Old option" })).toEqual({ s: ["invalid_option"] });
 		expect(validateFormData([checkbox], ctx({ c: ["Gone", "Blue"] }), { c: ["Gone"] })).toEqual({});
 		// Grandfathering never excuses a missing required answer.
 		expect(validateFormData([select], ctx({ s: "" }), { s: "Old option" })).toEqual({ s: ["required"] });
+	});
+});
+
+describe("getValidaterMessage", () => {
+	it("returns the message for the requested locale", () => {
+		const f = field("t", { validater: "^09\\d{8}$", validaterMessage: { "zh-Hant": "請輸入 09 開頭的 10 碼手機號碼", en: "Enter a 10-digit number starting with 09" } });
+		expect(getValidaterMessage(f, "zh-Hant")).toBe("請輸入 09 開頭的 10 碼手機號碼");
+		expect(getValidaterMessage(f, "en")).toBe("Enter a 10-digit number starting with 09");
+	});
+	it("returns undefined when the locale has no message, so callers fall back to the default", () => {
+		const f = field("t", { validaterMessage: { en: "Enter a number", "zh-Hans": "   " } });
+		expect(getValidaterMessage(f, "zh-Hant")).toBeUndefined();
+		expect(getValidaterMessage(f, "zh-Hans")).toBeUndefined();
+		expect(getValidaterMessage(field("t"), "en")).toBeUndefined();
+		expect(getValidaterMessage(field("t", { validaterMessage: null }), "en")).toBeUndefined();
 	});
 });

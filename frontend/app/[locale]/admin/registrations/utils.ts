@@ -1,6 +1,6 @@
 import { getLocalizedText } from "@/lib/utils/localization";
 import { toText } from "@/lib/utils/text";
-import type { AdminRegistration, EventFormField, RegistrationStatus } from "@sitcontix/types";
+import { stripInlineMarkdown, type AdminRegistration, type EventFormField, type RegistrationStatus } from "@sitcontix/types";
 import type { RegistrationsT } from "./translations";
 
 export const registrationStatuses: RegistrationStatus[] = ["confirmed", "pending", "cancelled"];
@@ -47,7 +47,7 @@ export function getFormDataEntries(formData: Record<string, unknown> | undefined
 	for (const field of [...fields].sort((a, b) => a.order - b.order)) {
 		if (!(field.id in formData)) continue;
 		seen.add(field.id);
-		entries.push({ key: field.id, label: getLocalizedText(field.name, locale, field.id), value: formData[field.id], field });
+		entries.push({ key: field.id, label: stripInlineMarkdown(getLocalizedText(field.name, locale, field.id)) || field.id, value: formData[field.id], field });
 	}
 	for (const key of Object.keys(formData)) {
 		if (!seen.has(key)) entries.push({ key, label: key, value: formData[key] });
@@ -81,7 +81,16 @@ export function buildRegistrationsCsv(registrations: AdminRegistration[], fields
 		if (!fieldById.has(key)) orderedKeys.push(key);
 	}
 
-	const header = [t.csvId, t.csvEmail, t.csvTicket, t.csvPrice, t.csvStatus, t.csvReferredBy, t.csvCreatedAt, ...orderedKeys.map(key => getLocalizedText(fieldById.get(key)?.name, locale, key))];
+	const header = [
+		t.csvId,
+		t.csvEmail,
+		t.csvTicket,
+		t.csvPrice,
+		t.csvStatus,
+		t.csvReferredBy,
+		t.csvCreatedAt,
+		...orderedKeys.map(key => stripInlineMarkdown(getLocalizedText(fieldById.get(key)?.name, locale, key)) || key)
+	];
 	const rows = registrations.map(registration => [
 		registration.id,
 		registration.email,

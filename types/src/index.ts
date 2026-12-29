@@ -14,6 +14,7 @@ export * from "./event.js";
 export * from "./form.js";
 export * from "./formLogic.js";
 export * from "./invitation.js";
+export * from "./markdown.js";
 export * from "./permissions.js";
 export * from "./referral.js";
 export * from "./registration.js";

@@ -3,7 +3,7 @@ import type { Prisma } from "#prisma/generated/prisma/client";
 import { parseFormFieldOptions } from "#utils/form-fields";
 import { parseJsonObject } from "#utils/json";
 import { toText } from "#utils/text";
-import { LocalizedTextSchema, optionValues, type FormFieldOption, type LocalizedText } from "@sitcontix/types";
+import { LocalizedTextSchema, optionValues, stripInlineMarkdown, type FormFieldOption, type LocalizedText } from "@sitcontix/types";
 
 type FieldInfo = { name: string; type: string; values: Prisma.JsonValue };
 
@@ -82,7 +82,9 @@ export async function buildRegistrationExportTable(where: Prisma.RegistrationWhe
 			})
 		: [];
 
-	const fieldMap = new Map<string, FieldInfo>(formFields.map(field => [field.id, { name: getLocalizedName(field.name, field.id), type: field.type, values: field.values }]));
+	const fieldMap = new Map<string, FieldInfo>(
+		formFields.map(field => [field.id, { name: stripInlineMarkdown(getLocalizedName(field.name, field.id)) || field.id, type: field.type, values: field.values }])
+	);
 
 	const parsed = registrations.map(reg => ({ reg, formData: parseJsonObject(reg.formData, `export ${reg.id}`) }));
 

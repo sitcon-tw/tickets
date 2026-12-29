@@ -49,6 +49,7 @@ export const toEventFormField = (row: EventFormFields): EventFormField => {
 		order: row.order,
 		type: parseFormFieldType(row.type),
 		validater: row.validater,
+		validaterMessage: parseOrNull(LocalizedTextSchema, row.validaterMessage),
 		name: parseOrNull(LocalizedTextSchema, row.name) ?? {},
 		description: parseOrNull(LocalizedTextSchema, row.description),
 		placeholder: row.placeholder,

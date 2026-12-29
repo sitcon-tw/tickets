@@ -3,7 +3,7 @@
  * and whether the answers are valid. Pure functions only; the clock is injected so both sides can use real instants.
  */
 
-import type { FormFieldType } from "./common.js";
+import type { FormFieldType, LocalizedText } from "./common.js";
 import { FieldFilterSchema, type FieldFilter, type FilterCondition, type FormFieldOption } from "./form.js";
 
 /** The parts of a form field that the logic needs (satisfied by both the public and the admin field shapes). */
@@ -12,6 +12,8 @@ export interface FormLogicField {
 	type: FormFieldType;
 	required: boolean;
 	validater?: string | null;
+	/** Localized message to show instead of the default one when `validater` does not match. */
+	validaterMessage?: LocalizedText | null;
 	options?: FormFieldOption[] | null;
 	enableOther?: boolean | null;
 	filters?: unknown;
@@ -21,6 +23,15 @@ export type FormAnswers = Record<string, unknown>;
 
 export type FormErrorCode = "required" | "invalid_type" | "invalid_option" | "pattern" | "invalid_config";
 export type FormErrors = Record<string, FormErrorCode[]>;
+
+/**
+ * The organizer's message for a `pattern` error in the given locale, or undefined when none is set for that locale
+ * (callers then fall back to their default message). Blank messages count as not set.
+ */
+export function getValidaterMessage(field: Pick<FormLogicField, "validaterMessage">, locale: string): string | undefined {
+	const message = field.validaterMessage?.[locale];
+	return typeof message === "string" && message.trim() !== "" ? message.trim() : undefined;
+}
 
 export interface FormLogicContext {
 	ticketId: string;
@@ -186,7 +197,15 @@ function validateAnswer(field: FormLogicField, value: unknown, previous: unknown
 			if (allowed.length === 0) return typeof value === "boolean" ? errors : ["invalid_type"];
 			if (!Array.isArray(value) || value.some(item => typeof item !== "string")) return ["invalid_type"];
 			const stored = Array.isArray(previous) ? previous : [];
-			if ((value as string[]).some(item => !allowed.includes(item) && !stored.includes(item))) return ["invalid_option"];
+			const unknown = (value as string[]).filter(item => !allowed.includes(item) && !stored.includes(item));
+			if (unknown.length === 0) return errors;
+			// With "Other" enabled, at most one free-text answer is accepted alongside the options.
+			if (!field.enableOther || unknown.length > 1 || unknown[0].trim() === "") return ["invalid_option"];
+			if (field.validater) {
+				const result = matchesPattern(field.validater, unknown[0]);
+				if (result === "mismatch") errors.push("pattern");
+				if (result === "broken") errors.push("invalid_config");
+			}
 			return errors;
 		}
 	}

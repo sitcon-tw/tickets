@@ -7,6 +7,7 @@ import Select from "@/components/input/Select";
 import Text from "@/components/input/Text";
 import Textarea from "@/components/input/Textarea";
 import TextWithAutocomplete from "@/components/input/TextWithAutocomplete";
+import { InlineMarkdown } from "@/components/MarkdownContent";
 import { FormFieldProps } from "@/lib/types/components";
 import { getLocalizedText, getOptionValue } from "@/lib/utils/localization";
 import { useLocale } from "next-intl";
@@ -90,6 +91,8 @@ function FormFieldComponent({ field, value, onValueChange, pleaseSelectText, err
 							options={localizedOptions}
 							values={Array.isArray(value) ? value : undefined}
 							onValueChange={newValues => onValueChange(fieldId, newValues)}
+							enableOther={field.enableOther || undefined}
+							otherPlaceholder={field.placeholder || undefined}
 							description={fieldDescription}
 							error={error}
 							disabled={disabled}
@@ -98,7 +101,7 @@ function FormFieldComponent({ field, value, onValueChange, pleaseSelectText, err
 				}
 				return (
 					<Checkbox
-						label={label}
+						label={<InlineMarkdown content={label} />}
 						id={fieldId}
 						required={field.required}
 						value="true"

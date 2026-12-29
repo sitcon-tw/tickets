@@ -121,6 +121,7 @@ export const toFormLogicField = (row: EventFormFields): FormLogicField => ({
 	type: parseFormFieldType(row.type),
 	required: row.required,
 	validater: row.validater,
+	validaterMessage: (row.validaterMessage ?? null) as FormLogicField["validaterMessage"],
 	options: parseFormFieldOptions(row.values),
 	enableOther: row.enableOther,
 	filters: row.filters
