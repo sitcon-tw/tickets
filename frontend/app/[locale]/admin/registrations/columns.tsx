@@ -5,9 +5,10 @@ import { DataTableColumnHeader } from "@/components/data-table/data-table-column
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DataTableFeatures } from "@/lib/data-table-features";
+import type { AdminRegistration } from "@sitcontix/types";
 import { ColumnDef } from "@tanstack/react-table";
 import type { RegistrationsT } from "./translations";
-import { statusTone, type AdminRegistration } from "./utils";
+import { statusTone } from "./utils";
 
 export type RegistrationDisplay = AdminRegistration & {
 	displayId: string;
@@ -21,7 +22,21 @@ interface ColumnActions {
 	onViewDetails: (registration: RegistrationDisplay) => void;
 	t: Pick<
 		RegistrationsT,
-		"colSelectAll" | "colSelectRow" | "colId" | "colEmail" | "colStatus" | "colTicket" | "colReferredBy" | "colCreated" | "colUpdated" | "viewDetails" | "confirmed" | "pending" | "cancelled"
+		| "colSelectAll"
+		| "colSelectRow"
+		| "colId"
+		| "colEmail"
+		| "colStatus"
+		| "colTicket"
+		| "colReferredBy"
+		| "colCreated"
+		| "colUpdated"
+		| "viewDetails"
+		| "confirmed"
+		| "pending"
+		| "cancelled"
+		| "checkedIn"
+		| "notCheckedIn"
 	>;
 }
 
@@ -64,7 +79,12 @@ export const createRegistrationsColumns = ({ onViewDetails, t }: ColumnActions):
 		{
 			accessorKey: "status",
 			header: ({ column }) => <DataTableColumnHeader column={column} title={t.colStatus} />,
-			cell: ({ row }) => <StatusBadge tone={statusTone(row.original.status)}>{statusLabels[row.original.status] ?? row.original.status}</StatusBadge>
+			cell: ({ row }) => (
+				<div className="flex flex-wrap items-center gap-1.5">
+					<StatusBadge tone={statusTone(row.original.status)}>{statusLabels[row.original.status] ?? row.original.status}</StatusBadge>
+					<StatusBadge tone={row.original.checkedIn ? "info" : "neutral"}>{row.original.checkedIn ? t.checkedIn : t.notCheckedIn}</StatusBadge>
+				</div>
+			)
 		},
 		{
 			accessorKey: "displayTicket",

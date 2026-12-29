@@ -6,18 +6,38 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { VisuallyHidden } from "@/components/ui/visually-hidden";
 import { Link } from "@/i18n/navigation";
 import { routing } from "@/i18n/routing";
-import { setSelectedEventId } from "@/lib/hooks/useSelectedEventId";
 import { cn } from "@/lib/utils";
 import { getLocalizedText } from "@/lib/utils/localization";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import type { Event, UserCapabilities } from "@sitcontix/types";
-import { BarChart3, CalendarDays, ClipboardList, Globe, Handshake, Home, KeyRound, LogOut, Mail, Menu, Settings, ShieldCheck, Ticket, Users, Webhook, X, type LucideIcon } from "lucide-react";
+import type { Event, Permission } from "@sitcontix/types";
+import {
+	BarChart3,
+	CalendarDays,
+	ClipboardCheck,
+	ClipboardList,
+	Globe,
+	Handshake,
+	Home,
+	KeyRound,
+	LogOut,
+	Mail,
+	Menu,
+	RefreshCw,
+	Settings,
+	ShieldCheck,
+	Ticket,
+	UserCog,
+	Users,
+	Webhook,
+	X,
+	type LucideIcon
+} from "lucide-react";
 
 type NavItem = {
 	href: string;
 	i18nKey: string;
 	icon: LucideIcon;
-	requireCapability?: keyof UserCapabilities;
+	requirePermission: Permission;
 };
 
 type NavGroup = {
@@ -29,40 +49,41 @@ const navGroups: NavGroup[] = [
 	{
 		i18nKey: null,
 		items: [
-			{ href: "/admin", i18nKey: "statistics", icon: BarChart3, requireCapability: "canViewAnalytics" },
-			{ href: "/admin/events", i18nKey: "events", icon: CalendarDays }
+			{ href: "/admin", i18nKey: "statistics", icon: BarChart3, requirePermission: "dashboard:view" },
+			{ href: "/admin/events", i18nKey: "events", icon: CalendarDays, requirePermission: "events:view" }
 		]
 	},
 	{
 		i18nKey: "groupSetup",
 		items: [
-			{ href: "/admin/tickets", i18nKey: "ticketTypes", icon: Ticket },
-			{ href: "/admin/forms", i18nKey: "forms", icon: ClipboardList },
-			{ href: "/admin/invites", i18nKey: "invitationCodes", icon: KeyRound },
-			{ href: "/admin/sponsors", i18nKey: "sponsors", icon: Handshake },
-			{ href: "/admin/webhooks", i18nKey: "webhooks", icon: Webhook }
+			{ href: "/admin/tickets", i18nKey: "ticketTypes", icon: Ticket, requirePermission: "tickets:view" },
+			{ href: "/admin/forms", i18nKey: "forms", icon: ClipboardList, requirePermission: "forms:view" },
+			{ href: "/admin/invites", i18nKey: "invitationCodes", icon: KeyRound, requirePermission: "invitationCodes:view" },
+			{ href: "/admin/sponsors", i18nKey: "sponsors", icon: Handshake, requirePermission: "sponsors:view" },
+			{ href: "/admin/webhooks", i18nKey: "webhooks", icon: Webhook, requirePermission: "webhooks:view" }
 		]
 	},
 	{
 		i18nKey: "groupAttendees",
 		items: [
-			{ href: "/admin/registrations", i18nKey: "registrations", icon: Users },
-			{ href: "/admin/campaigns", i18nKey: "emailCampaigns", icon: Mail, requireCapability: "canManageEmailCampaigns" }
+			{ href: "/admin/registrations", i18nKey: "registrations", icon: Users, requirePermission: "registrations:view" },
+			{ href: "/admin/check-ins", i18nKey: "checkIns", icon: ClipboardCheck, requirePermission: "checkIns:view" },
+			{ href: "/admin/campaigns", i18nKey: "emailCampaigns", icon: Mail, requirePermission: "emailCampaigns:view" }
 		]
 	},
 	{
 		i18nKey: "groupSystem",
 		items: [
-			{ href: "/admin/users", i18nKey: "users", icon: ShieldCheck, requireCapability: "canManageUsers" },
-			{ href: "/admin/settings", i18nKey: "settings", icon: Settings, requireCapability: "canManageSettings" }
+			{ href: "/admin/users", i18nKey: "users", icon: ShieldCheck, requirePermission: "users:view" },
+			{ href: "/admin/roles", i18nKey: "roles", icon: UserCog, requirePermission: "roles:view" },
+			{ href: "/admin/settings", i18nKey: "settings", icon: Settings, requirePermission: "settings:view" }
 		]
 	}
 ];
 
 const localeNames: Record<string, string> = {
 	en: "English",
-	"zh-Hant": "繁體中文",
-	"zh-Hans": "简体中文"
+	"zh-Hant": "繁體中文"
 };
 
 export type AdminNavLayoutProps = {
@@ -72,12 +93,17 @@ export type AdminNavLayoutProps = {
 	pathname: string;
 	currentEventId: string | null;
 	events: Event[];
-	capabilities: UserCapabilities | null;
+	/** Permissions granted to the signed-in user; null while they are still loading (or failed to load). */
+	grantedPermissions: readonly string[] | null;
+	/** Loading the permissions failed; the menu shows a retry button instead of the links. */
+	permissionsFailed: boolean;
 	isMobile: boolean;
 	mobileMenuOpen: boolean;
 	isLoggingOut: boolean;
+	onEventChange: (eventId: string) => void;
 	onLocaleChange: (locale: string) => void;
 	onLogout: () => void;
+	onRetryPermissions: () => void;
 	onMobileMenuOpenChange: (open: boolean) => void;
 };
 
@@ -92,16 +118,17 @@ function SidebarBody({
 	pathname,
 	currentEventId,
 	events,
-	capabilities,
+	grantedPermissions,
+	permissionsFailed,
 	isLoggingOut,
+	onEventChange,
 	onLocaleChange,
 	onLogout,
+	onRetryPermissions,
 	onNavigate,
 	showThemeToggle
 }: AdminNavLayoutProps & { onNavigate?: () => void; showThemeToggle?: boolean }) {
-	const visibleGroups = navGroups
-		.map(group => ({ ...group, items: group.items.filter(item => !item.requireCapability || capabilities?.[item.requireCapability]) }))
-		.filter(group => group.items.length > 0);
+	const visibleGroups = navGroups.map(group => ({ ...group, items: group.items.filter(item => grantedPermissions?.includes(item.requirePermission)) })).filter(group => group.items.length > 0);
 
 	return (
 		<div className="flex h-full flex-col gap-5 p-4">
@@ -109,7 +136,7 @@ function SidebarBody({
 				<span id="admin-event-select-label" className="px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					{t.currentEvent}
 				</span>
-				<Select value={currentEventId || ""} onValueChange={setSelectedEventId} disabled={events.length === 0}>
+				<Select value={currentEventId || ""} onValueChange={onEventChange} disabled={events.length === 0}>
 					<SelectTrigger className="h-10 w-full bg-background" aria-labelledby="admin-event-select-label">
 						<SelectValue placeholder={events.length === 0 ? t.noEvents : t.selectEvent} />
 					</SelectTrigger>
@@ -123,7 +150,17 @@ function SidebarBody({
 				</Select>
 			</div>
 
-			<nav aria-label={t.systemTitle} className="-mx-1 flex-1 space-y-5 overflow-y-auto px-1">
+			<nav aria-label={t.systemTitle} aria-busy={grantedPermissions === null && !permissionsFailed} className="-mx-1 flex-1 space-y-5 overflow-y-auto px-1">
+				{permissionsFailed && (
+					<div role="alert" className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+						<p>{t.menuLoadFailed}</p>
+						<Button type="button" variant="outline" size="sm" onClick={onRetryPermissions}>
+							<RefreshCw className="size-4" />
+							{t.retry}
+						</Button>
+					</div>
+				)}
+				{grantedPermissions === null && !permissionsFailed && <NavSkeleton label={t.loadingMenu} />}
 				{visibleGroups.map(group => (
 					<div key={group.i18nKey ?? "main"} className="space-y-1">
 						{group.i18nKey && <div className="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{t[group.i18nKey]}</div>}
@@ -182,6 +219,28 @@ function SidebarBody({
 			</div>
 		</div>
 	);
+}
+
+function NavSkeleton({ label }: { label: string }) {
+	return (
+		<div role="status" className="space-y-1">
+			<span className="sr-only">{label}</span>
+			{Array.from({ length: 7 }, (_, index) => (
+				<div key={index} aria-hidden="true" className="flex items-center gap-3 px-2.5 py-2">
+					<div className="size-4 shrink-0 animate-pulse rounded bg-muted" />
+					<div className="h-4 animate-pulse rounded bg-muted" style={{ width: `${50 + ((index * 17) % 35)}%` }} />
+				</div>
+			))}
+		</div>
+	);
+}
+
+/**
+ * Rendered before hydration, while it is unknown whether the viewport is mobile: reserves the desktop
+ * sidebar's space with CSS only (matching the `(max-width: 768px)` query in AdminNav), and nothing on phones.
+ */
+export function AdminNavPlaceholder() {
+	return <div aria-hidden="true" className="sticky top-[73px] mt-[73px] hidden h-[calc(100dvh-73px)] w-64 shrink-0 self-start border-r bg-muted/30 min-[769px]:block" />;
 }
 
 export function AdminNavLayout(props: AdminNavLayoutProps) {

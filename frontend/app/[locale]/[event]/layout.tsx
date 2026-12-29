@@ -1,3 +1,6 @@
+import { getServerEvent } from "@/lib/api/server-endpoints";
+import { getMetadataText } from "@/lib/utils/localization";
+import { EventTheme } from "@/themes/EventTheme";
 import type { Metadata } from "next";
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string; event: string }> }): Promise<Metadata> {
@@ -6,76 +9,50 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 
 	const siteNameMap: Record<string, string> = {
 		"zh-Hant": "SITCONTIX",
-		"zh-Hans": "SITCON 报名系统",
 		en: "SITCON Registration System"
 	};
 	const siteName = siteNameMap[locale] || siteNameMap["zh-Hant"];
 
 	const fallbackDescriptionMap: Record<string, string> = {
 		"zh-Hant": "趕快來報名 SITCON 的活動吧！",
-		"zh-Hans": "赶快来报名 SITCON 的活动吧！",
 		en: "Register for SITCON events now!"
 	};
 	const fallbackDescription = fallbackDescriptionMap[locale] || fallbackDescriptionMap["zh-Hant"];
 
-	try {
-		const backendUrl = process.env.BACKEND_URI || "http://localhost:3000";
-		const response = await fetch(`${backendUrl}/api/events`, {
-			headers: {
-				"Content-Type": "application/json"
+	const foundEvent = await getServerEvent(eventSlug);
+	if (foundEvent) {
+		const eventName = getMetadataText(foundEvent.name, locale, "SITCON Event");
+		const eventDescription = getMetadataText(foundEvent.plainDescription || foundEvent.description, locale, `Register for ${eventName}`);
+		const ogImageUrl = foundEvent.ogImage;
+		const faviconUrl = foundEvent.favicon;
+
+		return {
+			title: `${eventName} - ${siteName}`,
+			description: eventDescription,
+			// Replaces the site icon from the root layout on every page of this event
+			...(faviconUrl && { icons: { icon: faviconUrl, apple: faviconUrl } }),
+			openGraph: {
+				title: eventName,
+				description: eventDescription,
+				url: `${site}/${locale}/${eventSlug}`,
+				siteName: siteName,
+				locale: locale,
+				type: "website",
+				...(ogImageUrl && {
+					images: [
+						{
+							url: ogImageUrl
+						}
+					]
+				})
+			},
+			twitter: {
+				card: "summary_large_image",
+				title: eventName,
+				description: eventDescription,
+				...(ogImageUrl && { images: [ogImageUrl] })
 			}
-		});
-
-		if (!response.ok) {
-			throw new Error(`Failed to fetch events: ${response.status}`);
-		}
-
-		const eventsData = await response.json();
-
-		if (eventsData?.success && Array.isArray(eventsData.data)) {
-			// Match by slug first, then fallback to last 6 chars of ID
-			const foundEvent = eventsData.data.find((e: { id: string; slug?: string }) => e.slug === eventSlug || e.id.slice(-6) === eventSlug);
-
-			if (foundEvent) {
-				const getLocalizedText = (text: Record<string, string> | string | undefined, fallback: string): string => {
-					if (!text) return fallback;
-					if (typeof text === "string") return text;
-					return text[locale] || text["zh-Hant"] || text["en"] || Object.values(text)[0] || fallback;
-				};
-
-				const eventName = getLocalizedText(foundEvent.name, "SITCON Event");
-				const eventDescription = getLocalizedText(foundEvent.plainDescription || foundEvent.description, `Register for ${eventName}`);
-				const ogImageUrl = foundEvent.ogImage;
-
-				return {
-					title: `${eventName} - ${siteName}`,
-					description: eventDescription,
-					openGraph: {
-						title: eventName,
-						description: eventDescription,
-						url: `${site}/${locale}/${eventSlug}`,
-						siteName: siteName,
-						locale: locale,
-						type: "website",
-						...(ogImageUrl && {
-							images: [
-								{
-									url: ogImageUrl
-								}
-							]
-						})
-					},
-					twitter: {
-						card: "summary_large_image",
-						title: eventName,
-						description: eventDescription,
-						...(ogImageUrl && { images: [ogImageUrl] })
-					}
-				};
-			}
-		}
-	} catch (error) {
-		console.error("Failed to fetch event for metadata:", error);
+		};
 	}
 
 	return {
@@ -92,6 +69,14 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 	};
 }
 
-export default function EventLayout({ children }: { children: React.ReactNode }) {
-	return <>{children}</>;
+export default async function EventLayout({ children, params }: { children: React.ReactNode; params: Promise<{ locale: string; event: string }> }) {
+	const { event: eventSlug } = await params;
+	const event = await getServerEvent(eventSlug);
+
+	return (
+		<>
+			<EventTheme themeId={event?.theme} />
+			{children}
+		</>
+	);
 }

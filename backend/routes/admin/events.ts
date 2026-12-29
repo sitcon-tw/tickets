@@ -3,26 +3,48 @@ import { LocalizedTextSchema, type Event } from "@sitcontix/types";
 import type { FastifyPluginAsync } from "fastify";
 
 import prisma from "#config/database";
-import type { Prisma } from "#prisma/generated/prisma/client";
+import type { Event as EventRow, Prisma } from "#prisma/generated/prisma/client";
 import { tracer } from "#lib/tracing";
-import { requireAdmin, requireEventAccess, requireEventListAccess } from "#middleware/auth";
+import { requireEventAccess, requireEventListAccess, requirePermission } from "#middleware/auth";
 import { eventSchemas } from "#schemas";
+import { isUniqueConstraintError } from "#utils/prisma-errors";
 import { conflictResponse, notFoundResponse, successResponse, validationErrorResponse } from "#utils/response";
 import { sanitizeObject } from "#utils/sanitize";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 
-const isSlugConflict = (error: unknown) => {
-	const prismaError = error as { code?: string; meta?: { target?: string | string[] } };
-	const target = prismaError?.meta?.target;
-	return prismaError?.code === "P2002" && (Array.isArray(target) ? target.includes("slug") : (target?.includes("slug") ?? false));
-};
+const isSlugConflict = (error: unknown) => isUniqueConstraintError(error, "slug");
+
+/** Map an event row to the API shape, validating the localized JSON columns */
+const toEvent = (row: EventRow): Event => ({
+	id: row.id,
+	slug: row.slug,
+	name: LocalizedTextSchema.parse(row.name),
+	description: LocalizedTextSchema.nullable().parse(row.description),
+	plainDescription: LocalizedTextSchema.nullable().parse(row.plainDescription),
+	locationText: LocalizedTextSchema.nullable().parse(row.locationText),
+	mapLink: row.mapLink,
+	startDate: row.startDate,
+	endDate: row.endDate,
+	editDeadline: row.editDeadline,
+	ogImage: row.ogImage,
+	favicon: row.favicon,
+	landingPage: row.landingPage,
+	googleSheetsUrl: row.googleSheetsUrl,
+	isActive: row.isActive,
+	hideEvent: row.hideEvent,
+	useOpass: row.useOpass,
+	opassEventId: row.opassEventId,
+	theme: row.theme,
+	createdAt: row.createdAt,
+	updatedAt: row.updatedAt
+});
 
 const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
-	// Create new event - only admin can create events
+	// Create new event
 	fastify.withTypeProvider<ZodTypeProvider>().post(
 		"/events",
 		{
-			preHandler: requireAdmin,
+			preHandler: requirePermission("events:create"),
 			schema: { ...eventSchemas.createEvent, tags: ["admin/events"] }
 		},
 		async (request, reply) => {
@@ -32,7 +54,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 				const rawBody = request.body;
 
 				const sanitizedBody = sanitizeObject(rawBody, true);
-				const { name, description, plainDescription, startDate, endDate, editDeadline, locationText, mapLink, ogImage, hideEvent, useOpass, opassEventId } = sanitizedBody;
+				const { name, description, plainDescription, startDate, endDate, editDeadline, locationText, mapLink, ogImage, favicon, hideEvent, useOpass, opassEventId, theme } = sanitizedBody;
 				const slug = sanitizedBody.slug || null;
 
 				const start = new Date(startDate);
@@ -80,28 +102,27 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 						locationText,
 						mapLink,
 						ogImage,
+						favicon,
 						isActive: true,
 						...(hideEvent !== undefined && { hideEvent }),
 						...(useOpass !== undefined && { useOpass }),
-						...(opassEventId !== undefined && { opassEventId })
+						...(opassEventId !== undefined && { opassEventId }),
+						...(theme !== undefined && { theme })
 					}
 				});
 
 				span.setAttribute("event.id", createdEvent.id);
 				span.addEvent("event.created");
 
-				const event: Event = {
-					...createdEvent,
-					name: createdEvent.name as Record<string, string>,
-					description: createdEvent.description as Record<string, string> | undefined,
-					plainDescription: createdEvent.plainDescription as Record<string, string> | undefined,
-					locationText: createdEvent.locationText as Record<string, string> | undefined,
-					startDate: createdEvent.startDate,
-					endDate: createdEvent.endDate,
-					editDeadline: createdEvent.editDeadline ?? null,
-					createdAt: createdEvent.createdAt,
-					updatedAt: createdEvent.updatedAt
-				};
+				// Users limited to specific events would otherwise lose sight of the event they just created
+				if (request.access && !request.access.allEvents && request.user) {
+					await prisma.user.update({
+						where: { id: request.user.id },
+						data: { permissions: JSON.stringify([...request.access.eventIds, createdEvent.id]) }
+					});
+				}
+
+				const event = toEvent(createdEvent);
 
 				span.setStatus({ code: SpanStatusCode.OK });
 				return reply.code(201).send(successResponse(event, "活動創建成功"));
@@ -126,7 +147,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/events/:id",
 		{
-			preHandler: requireEventAccess,
+			preHandler: requireEventAccess("events:view"),
 			schema: { ...eventSchemas.getEvent, tags: ["admin/events"] }
 		},
 		async (request, reply) => {
@@ -162,7 +183,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 					return reply.code(statusCode).send(response);
 				}
 
-				const event = eventData as Event;
+				const event = toEvent(eventData);
 
 				span.setAttribute("event.tickets_count", eventData.tickets?.length || 0);
 				span.setAttribute("event.registrations_count", eventData._count?.registrations || 0);
@@ -186,7 +207,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	fastify.withTypeProvider<ZodTypeProvider>().put(
 		"/events/:id",
 		{
-			preHandler: requireEventAccess,
+			preHandler: requireEventAccess("events:update"),
 			schema: eventSchemas.updateEvent
 		},
 		async (request, reply) => {
@@ -280,18 +301,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 
 				span.addEvent("event.updated");
 
-				const event: Event = {
-					...updatedEvent,
-					name: updatedEvent.name as Record<string, string>,
-					description: updatedEvent.description as Record<string, string> | undefined,
-					plainDescription: updatedEvent.plainDescription as Record<string, string> | undefined,
-					locationText: updatedEvent.locationText as Record<string, string> | undefined,
-					startDate: updatedEvent.startDate,
-					endDate: updatedEvent.endDate,
-					editDeadline: updatedEvent.editDeadline ?? null,
-					createdAt: updatedEvent.createdAt,
-					updatedAt: updatedEvent.updatedAt
-				};
+				const event = toEvent(updatedEvent);
 
 				span.setStatus({ code: SpanStatusCode.OK });
 				return reply.send(successResponse(event, "活動更新成功"));
@@ -316,7 +326,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	fastify.withTypeProvider<ZodTypeProvider>().delete(
 		"/events/:id",
 		{
-			preHandler: requireAdmin,
+			preHandler: requireEventAccess("events:delete"),
 			schema: eventSchemas.deleteEvent
 		},
 		async (request, reply) => {
@@ -381,7 +391,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/events",
 		{
-			preHandler: requireEventListAccess,
+			preHandler: requireEventListAccess("events:view"),
 			schema: { ...eventSchemas.listEvents, tags: ["admin/events"] }
 		},
 		async (request, reply) => {
@@ -400,7 +410,8 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 					whereClause.isActive = isActive;
 				}
 
-				if (request.userEventPermissions && request.userEventPermissions.length > 0) {
+				// undefined = may manage every event; an empty list means the user has no events at all
+				if (request.userEventPermissions) {
 					whereClause.id = { in: request.userEventPermissions };
 					span.setAttribute("events.user_permissions_count", request.userEventPermissions.length);
 				}

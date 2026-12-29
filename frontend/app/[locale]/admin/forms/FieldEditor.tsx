@@ -25,8 +25,8 @@ type FieldEditorProps = {
 	updateQuestion: (id: string, updates: Partial<Question>) => void;
 };
 
-const nameKeys = { en: "labelEn", "zh-Hant": "labelZhHant", "zh-Hans": "labelZhHans" } as const;
-const descriptionKeys = { en: "descriptionEn", "zh-Hant": "descriptionZhHant", "zh-Hans": "descriptionZhHans" } as const;
+const nameKeys = { en: "labelEn", "zh-Hant": "labelZhHant" } as const;
+const descriptionKeys = { en: "descriptionEn", "zh-Hant": "descriptionZhHant" } as const;
 
 export function FieldEditor({ question, questions, eventTickets, issues, locale, t, updateQuestion }: FieldEditorProps) {
 	const [tab, setTab] = useState<IssueSection>("content");
@@ -62,7 +62,7 @@ export function FieldEditor({ question, questions, eventTickets, issues, locale,
 					{tabs.map(item => (
 						<TabsTrigger key={item.value} value={item.value} className="relative py-1.5">
 							{item.label}
-							{issueCount(item.value) > 0 && <span aria-label={t.hasIssues} className="size-2 rounded-full bg-destructive" />}
+							{issueCount(item.value) > 0 && <span role="img" aria-label={t.hasIssues} className="size-2 rounded-full bg-destructive" />}
 						</TabsTrigger>
 					))}
 				</TabsList>
@@ -73,7 +73,7 @@ export function FieldEditor({ question, questions, eventTickets, issues, locale,
 						label={t.fieldName}
 						required
 						invalid={hasIssue("content")}
-						values={{ en: question.labelEn, "zh-Hant": question.labelZhHant, "zh-Hans": question.labelZhHans }}
+						values={{ en: question.labelEn, "zh-Hant": question.labelZhHant }}
 						onChange={(lang: LangKey, value) => update({ [nameKeys[lang]]: value })}
 						placeholders={{ en: t.nameEnPlaceholder }}
 						helper={t.fieldNameHelp}
@@ -112,9 +112,10 @@ export function FieldEditor({ question, questions, eventTickets, issues, locale,
 						id={`description-${id}`}
 						label={t.fieldDescription}
 						multiline
-						values={{ en: question.descriptionEn, "zh-Hant": question.descriptionZhHant, "zh-Hans": question.descriptionZhHans }}
+						values={{ en: question.descriptionEn, "zh-Hant": question.descriptionZhHant }}
 						onChange={(lang: LangKey, value) => update({ [descriptionKeys[lang]]: value })}
 						helper={t.descriptionHelp}
+						markdownPreviewLabel={t.markdownPreview}
 					/>
 				</TabsContent>
 
@@ -158,7 +159,7 @@ export function FieldEditor({ question, questions, eventTickets, issues, locale,
 									className="pt-2"
 									values={question.validaterMessage}
 									onChange={(lang: LangKey, value) => update({ validaterMessage: { ...question.validaterMessage, [lang]: value } })}
-									placeholders={{ en: t.validatorMessagePlaceholderEn, "zh-Hant": t.validatorMessagePlaceholderZhHant, "zh-Hans": t.validatorMessagePlaceholderZhHans }}
+									placeholders={{ en: t.validatorMessagePlaceholderEn, "zh-Hant": t.validatorMessagePlaceholderZhHant }}
 									helper={t.validatorMessageHelp}
 								/>
 							)}

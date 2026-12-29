@@ -10,7 +10,7 @@ import { registrationsAPI } from "@/lib/api/endpoints";
 import { getLocalizedText } from "@/lib/utils/localization";
 import { formatDate, formatTime, isSameDayUTC8 } from "@/lib/utils/timezone";
 import { Registration } from "@sitcontix/types";
-import { Calendar, Clock, ExternalLink, Eye, MapPin, Ticket } from "lucide-react";
+import { Calendar, Clock, ExternalLink, Eye, MapPin, RefreshCw, Ticket } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -43,68 +43,70 @@ export default function MyRegistrationsPage() {
 	const { showAlert } = useAlert();
 	const [registrations, setRegistrations] = useState<Registration[]>([]);
 	const [loading, setLoading] = useState(true);
+	const [loadFailed, setLoadFailed] = useState(false);
+	const [reloadKey, setReloadKey] = useState(0);
 	const [filter, setFilter] = useState<"all" | "upcoming" | "past">("all");
 
 	const t = getTranslations(locale, {
 		title: {
 			"zh-Hant": "我的報名",
-			"zh-Hans": "我的报名",
 			en: "My Registrations"
 		},
 		noRegistrations: {
 			"zh-Hant": "您還沒有任何報名記錄",
-			"zh-Hans": "您还没有任何报名记录",
 			en: "You don't have any registrations yet"
 		},
 		noFilteredRegistrations: {
 			"zh-Hant": "沒有符合條件的報名記錄",
-			"zh-Hans": "没有符合条件的报名记录",
 			en: "No registrations match this filter"
 		},
 		loadError: {
 			"zh-Hant": "載入報名資料時發生錯誤",
-			"zh-Hans": "加载报名资料时发生错误",
 			en: "Failed to load registrations"
 		},
 		upcoming: {
 			"zh-Hant": "即將到來",
-			"zh-Hans": "即将到来",
 			en: "Upcoming"
 		},
 		past: {
 			"zh-Hant": "已結束",
-			"zh-Hans": "已结束",
 			en: "Past"
 		},
 		all: {
 			"zh-Hant": "全部",
-			"zh-Hans": "全部",
 			en: "All"
 		},
 		confirmed: {
 			"zh-Hant": "已確認",
-			"zh-Hans": "已确认",
 			en: "Confirmed"
 		},
 		cancelled: {
 			"zh-Hant": "已取消",
-			"zh-Hans": "已取消",
 			en: "Cancelled"
 		},
 		pending: {
 			"zh-Hant": "待處理",
-			"zh-Hans": "待处理",
 			en: "Pending"
 		},
 		viewDetails: {
 			"zh-Hant": "查看詳情",
-			"zh-Hans": "查看详情",
 			en: "View Details"
 		},
 		registeredOn: {
 			"zh-Hant": "報名於",
-			"zh-Hans": "报名于",
 			en: "Registered on"
+		},
+		retry: {
+			"zh-Hant": "重試",
+			en: "Retry"
+		},
+		unknownEvent: {
+			"zh-Hant": "未知的活動",
+			en: "Unknown Event"
+		},
+		unknownTicket: {
+			"zh-Hant": "未知的票種",
+			en: "Unknown Ticket"
 		}
 	});
 
@@ -112,11 +114,13 @@ export default function MyRegistrationsPage() {
 		const fetchRegistrations = async () => {
 			try {
 				setLoading(true);
+				setLoadFailed(false);
 
 				const response = await registrationsAPI.getAll();
 				setRegistrations(response.data || []);
 			} catch (error) {
 				console.error("Error fetching registrations:", error);
+				setLoadFailed(true);
 				showAlert(t.loadError, "error");
 			} finally {
 				setLoading(false);
@@ -124,7 +128,7 @@ export default function MyRegistrationsPage() {
 		};
 
 		void fetchRegistrations();
-	}, [locale, router, showAlert, t.loadError]);
+	}, [locale, router, showAlert, t.loadError, reloadKey]);
 
 	const handleViewDetails = (id: string) => {
 		router.push(`/${locale}/my-registration/${id}?h`);
@@ -164,7 +168,15 @@ export default function MyRegistrationsPage() {
 				</div>
 			</div>
 
-			{registrations.length === 0 ? (
+			{loadFailed ? (
+				<div className="flex flex-col items-center gap-4 py-12 text-center">
+					<p className="text-destructive text-lg">{t.loadError}</p>
+					<Button variant="outline" onClick={() => setReloadKey(key => key + 1)}>
+						<RefreshCw className="h-4 w-4" />
+						{t.retry}
+					</Button>
+				</div>
+			) : registrations.length === 0 ? (
 				<div className="text-center py-12">
 					<p className="text-muted-foreground text-lg">{t.noRegistrations}</p>
 				</div>
@@ -175,8 +187,8 @@ export default function MyRegistrationsPage() {
 			) : (
 				<div className="grid gap-4 md:gap-6">
 					{filteredRegistrations.map(registration => {
-						const eventName = registration.event?.name ? getLocalizedText(registration.event.name, locale) : "Unknown Event";
-						const ticketName = registration.ticket?.name ? getLocalizedText(registration.ticket.name, locale) : "Unknown Ticket";
+						const eventName = registration.event?.name ? getLocalizedText(registration.event.name, locale) : t.unknownEvent;
+						const ticketName = registration.ticket?.name ? getLocalizedText(registration.ticket.name, locale) : t.unknownTicket;
 						const locationText = registration.event?.locationText ? getLocalizedText(registration.event.locationText, locale) : null;
 						const { date, time } = registration.event?.startDate && registration.event?.endDate ? formatEventDate(registration.event.startDate, registration.event.endDate) : { date: "-", time: "-" };
 

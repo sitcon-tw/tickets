@@ -1,6 +1,7 @@
 "use client";
 
 import { EmptyState } from "@/components/admin/EmptyState";
+import { PageSkeleton } from "@/components/admin/PageSkeleton";
 import { useConfirm } from "@/components/admin/ConfirmProvider";
 import AdminHeader from "@/components/AdminHeader";
 import { SortableDataTable } from "@/components/data-table/sortable-data-table";
@@ -8,13 +9,14 @@ import { Button } from "@/components/ui/button";
 import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { adminEventsAPI, adminTicketsAPI } from "@/lib/api/endpoints";
+import { useHydrated } from "@/lib/hooks/useHydrated";
 import { useSelectedEventId } from "@/lib/hooks/useSelectedEventId";
 import { formatDateTime } from "@/lib/utils/timezone";
 import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor, useSensor, useSensors, type Announcements } from "@dnd-kit/core";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { Ticket } from "@sitcontix/types";
-import { CalendarDays, Plus, RefreshCw, Ticket as TicketIcon } from "lucide-react";
+import { CalendarDays, CircleAlert, Plus, RefreshCw, Ticket as TicketIcon } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { createTicketsColumns, type TicketDisplay } from "./columns";
@@ -100,6 +102,7 @@ export default function TicketsPage() {
 	const { showAlert } = useAlert();
 	const confirm = useConfirm();
 	const eventId = useSelectedEventId();
+	const hydrated = useHydrated();
 
 	const [state, dispatch] = useReducer(ticketsPageReducer, initialTicketsPageState);
 	const { tickets, isLoading, loadError, showModal, editingTicket, showLinkModal, selectedTicketForLink, isSorting } = state;
@@ -117,67 +120,71 @@ export default function TicketsPage() {
 	);
 
 	const t = getTranslations(locale, {
-		title: { "zh-Hant": "票種管理", "zh-Hans": "票种管理", en: "Ticket Types" },
+		title: { "zh-Hant": "票種管理", en: "Ticket Types" },
 		description: {
 			"zh-Hant": "管理此活動的票種、價格與販售時間。拖曳左側手把（或使用上下箭頭）可調整在公開頁面的顯示順序。",
-			"zh-Hans": "管理此活动的票种、价格与贩售时间。拖曳左侧手柄（或使用上下箭头）可调整在公开页面的显示顺序。",
 			en: "Manage this event's ticket types, prices and sale windows. Drag the handle (or use the arrows) to change the order shown on the public page."
 		},
-		addTicket: { "zh-Hant": "新增票種", "zh-Hans": "新增票种", en: "Add Ticket" },
-		editTicket: { "zh-Hant": "編輯票種", "zh-Hans": "编辑票种", en: "Edit Ticket" },
-		delete: { "zh-Hant": "刪除", "zh-Hans": "删除", en: "Delete" },
-		ticketType: { "zh-Hant": "票種", "zh-Hans": "票种", en: "Ticket Type" },
-		price: { "zh-Hant": "價格", "zh-Hans": "价格", en: "Price" },
-		free: { "zh-Hant": "免費", "zh-Hans": "免费", en: "Free" },
-		saleWindow: { "zh-Hant": "販售時間", "zh-Hans": "贩售时间", en: "Sale Window" },
-		noLimit: { "zh-Hant": "不限制", "zh-Hans": "不限制", en: "No limit" },
-		status: { "zh-Hant": "狀態", "zh-Hans": "状态", en: "Status" },
-		sold: { "zh-Hant": "已售 / 總數", "zh-Hans": "已售 / 总数", en: "Sold / Total" },
-		actions: { "zh-Hant": "操作", "zh-Hans": "操作", en: "Actions" },
-		hidden: { "zh-Hant": "已隱藏", "zh-Hans": "已隐藏", en: "Hidden" },
-		inviteOnly: { "zh-Hant": "需邀請碼", "zh-Hans": "需邀请码", en: "Invite code" },
-		smsVerification: { "zh-Hant": "簡訊驗證", "zh-Hans": "短信验证", en: "SMS verify" },
-		selling: { "zh-Hant": "販售中", "zh-Hans": "贩售中", en: "On sale" },
-		notStarted: { "zh-Hant": "尚未開始", "zh-Hans": "尚未开始", en: "Not started" },
-		ended: { "zh-Hant": "已結束", "zh-Hans": "已结束", en: "Ended" },
-		soldOut: { "zh-Hant": "已售完", "zh-Hans": "已售完", en: "Sold out" },
-		directLink: { "zh-Hant": "直接連結", "zh-Hans": "直接链接", en: "Direct link" },
-		moveUp: { "zh-Hant": "上移", "zh-Hans": "上移", en: "Move up" },
-		moveDown: { "zh-Hant": "下移", "zh-Hans": "下移", en: "Move down" },
-		noEventTitle: { "zh-Hant": "請先選擇活動", "zh-Hans": "请先选择活动", en: "Select an event first" },
+		addTicket: { "zh-Hant": "新增票種", en: "Add Ticket" },
+		editTicket: { "zh-Hant": "編輯票種", en: "Edit Ticket" },
+		delete: { "zh-Hant": "刪除", en: "Delete" },
+		ticketType: { "zh-Hant": "票種", en: "Ticket Type" },
+		price: { "zh-Hant": "價格", en: "Price" },
+		free: { "zh-Hant": "免費", en: "Free" },
+		saleWindow: { "zh-Hant": "販售時間", en: "Sale Window" },
+		noLimit: { "zh-Hant": "不限制", en: "No limit" },
+		status: { "zh-Hant": "狀態", en: "Status" },
+		sold: { "zh-Hant": "已售 / 總數", en: "Sold / Total" },
+		actions: { "zh-Hant": "操作", en: "Actions" },
+		hidden: { "zh-Hant": "已隱藏", en: "Hidden" },
+		inviteOnly: { "zh-Hant": "需邀請碼", en: "Invite code" },
+		smsVerification: { "zh-Hant": "簡訊驗證", en: "SMS verify" },
+		selling: { "zh-Hant": "販售中", en: "On sale" },
+		notStarted: { "zh-Hant": "尚未開始", en: "Not started" },
+		ended: { "zh-Hant": "已結束", en: "Ended" },
+		soldOut: { "zh-Hant": "已售完", en: "Sold out" },
+		directLink: { "zh-Hant": "直接連結", en: "Direct link" },
+		moveUp: { "zh-Hant": "上移", en: "Move up" },
+		moveDown: { "zh-Hant": "下移", en: "Move down" },
+		noEventTitle: { "zh-Hant": "請先選擇活動", en: "Select an event first" },
 		noEventDescription: {
 			"zh-Hant": "從左側選單選擇一個活動後，即可管理它的票種。",
-			"zh-Hans": "从左侧菜单选择一个活动后，即可管理它的票种。",
 			en: "Pick an event from the sidebar to manage its ticket types."
 		},
-		emptyTitle: { "zh-Hant": "還沒有任何票種", "zh-Hans": "还没有任何票种", en: "No ticket types yet" },
-		emptyDescription: { "zh-Hant": "新增第一個票種，讓參加者可以報名。", "zh-Hans": "新增第一个票种，让参加者可以报名。", en: "Add your first ticket type so attendees can register." },
-		loadFailedTitle: { "zh-Hant": "無法載入票種", "zh-Hans": "无法加载票种", en: "Could not load ticket types" },
-		retry: { "zh-Hant": "重試", "zh-Hans": "重试", en: "Retry" },
-		deleteTitle: { "zh-Hant": "刪除票種", "zh-Hans": "删除票种", en: "Delete ticket type" },
+		emptyTitle: { "zh-Hant": "還沒有任何票種", en: "No ticket types yet" },
+		emptyDescription: { "zh-Hant": "新增第一個票種，讓參加者可以報名。", en: "Add your first ticket type so attendees can register." },
+		loadFailedTitle: { "zh-Hant": "無法載入票種", en: "Could not load ticket types" },
+		retry: { "zh-Hant": "重試", en: "Retry" },
+		refreshFailed: { "zh-Hant": "無法重新載入票種，目前顯示的可能不是最新資料：", en: "Could not reload ticket types; the list below may be out of date: " },
+		unknownError: { "zh-Hant": "未知的錯誤", en: "Unknown error" },
+		deleteTitle: { "zh-Hant": "刪除票種", en: "Delete ticket type" },
 		deleteConfirm: {
 			"zh-Hant": "確定要刪除「{name}」嗎？此操作無法復原；已有報名的票種無法刪除。",
-			"zh-Hans": "确定要删除「{name}」吗？此操作无法复原；已有报名的票种无法删除。",
 			en: 'Delete "{name}"? This cannot be undone, and ticket types that already have registrations cannot be deleted.'
 		},
-		deleted: { "zh-Hant": "票種已刪除", "zh-Hans": "票种已删除", en: "Ticket type deleted" },
-		deleteFailed: { "zh-Hant": "刪除失敗：", "zh-Hans": "删除失败：", en: "Could not delete: " },
-		orderSaved: { "zh-Hant": "票種順序已更新", "zh-Hans": "票种顺序已更新", en: "Ticket order updated" },
-		reorderFailed: { "zh-Hant": "更新順序失敗，已還原：", "zh-Hans": "更新顺序失败，已还原：", en: "Could not save the new order, changes were reverted: " },
+		deleted: { "zh-Hant": "票種已刪除", en: "Ticket type deleted" },
+		deleteFailed: { "zh-Hant": "刪除失敗：", en: "Could not delete: " },
+		orderSaved: { "zh-Hant": "票種順序已更新", en: "Ticket order updated" },
+		reorderFailed: { "zh-Hant": "更新順序失敗，已還原：", en: "Could not save the new order, changes were reverted: " },
 		dragInstructions: {
 			"zh-Hant": "按空白鍵或 Enter 拿起票種，使用上下方向鍵移動，再按空白鍵放下，或按 Esc 取消。",
-			"zh-Hans": "按空格键或 Enter 拿起票种，使用上下方向键移动，再按空格键放下，或按 Esc 取消。",
 			en: "Press space or enter to pick up a ticket type, use the up and down arrow keys to move it, then press space to drop it or escape to cancel."
 		},
-		announcePickedUp: { "zh-Hant": "已拿起「{name}」。", "zh-Hans": "已拿起「{name}」。", en: 'Picked up "{name}".' },
-		announceMoved: { "zh-Hant": "「{name}」移動到「{over}」的位置。", "zh-Hans": "「{name}」移动到「{over}」的位置。", en: '"{name}" moved to the position of "{over}".' },
-		announceDropped: { "zh-Hant": "「{name}」已放下。", "zh-Hans": "「{name}」已放下。", en: '"{name}" dropped.' },
-		announceCancelled: { "zh-Hant": "已取消移動「{name}」。", "zh-Hans": "已取消移动「{name}」。", en: 'Moving "{name}" cancelled.' }
+		announcePickedUp: { "zh-Hant": "已拿起「{name}」。", en: 'Picked up "{name}".' },
+		announceMoved: { "zh-Hant": "「{name}」移動到「{over}」的位置。", en: '"{name}" moved to the position of "{over}".' },
+		announceDropped: { "zh-Hant": "「{name}」已放下。", en: '"{name}" dropped.' },
+		announceCancelled: { "zh-Hant": "已取消移動「{name}」。", en: 'Moving "{name}" cancelled.' }
 	});
 
 	useEffect(() => {
 		eventIdRef.current = eventId;
 	}, [eventId]);
+
+	// loadTickets is stable (it must not re-trigger the load effect), so it reads the fallback message from a ref.
+	const unknownErrorRef = useRef(t.unknownError);
+	useEffect(() => {
+		unknownErrorRef.current = t.unknownError;
+	});
 
 	const loadTickets = useCallback(async (targetEventId: string, { silent = false }: { silent?: boolean } = {}) => {
 		const requestId = ++requestRef.current;
@@ -186,7 +193,7 @@ export default function TicketsPage() {
 		try {
 			const response = await adminTicketsAPI.getAll({ eventId: targetEventId });
 			if (requestRef.current !== requestId) return;
-			if (!response.success) throw new Error(response.message);
+			if (!response.success) throw new Error(response.message || unknownErrorRef.current);
 			const sorted = [...(response.data || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 			dispatch({ type: "ticketsLoaded", tickets: sorted });
 		} catch (error) {
@@ -250,7 +257,7 @@ export default function TicketsPage() {
 
 			try {
 				const response = await adminTicketsAPI.delete(ticket.id);
-				if (!response.success) throw new Error(response.message);
+				if (!response.success) throw new Error(response.message || t.unknownError);
 				showAlert(t.deleted, "success");
 			} catch (error) {
 				showAlert(t.deleteFailed + errorMessage(error), "error");
@@ -258,7 +265,7 @@ export default function TicketsPage() {
 			}
 			await refreshTickets();
 		},
-		[confirm, locale, refreshTickets, showAlert, t.deleteConfirm, t.deleteFailed, t.deleteTitle, t.deleted]
+		[confirm, locale, refreshTickets, showAlert, t.deleteConfirm, t.deleteFailed, t.deleteTitle, t.deleted, t.unknownError]
 	);
 
 	const persistOrder = useCallback(
@@ -271,7 +278,7 @@ export default function TicketsPage() {
 			dispatch({ type: "setSorting", value: true });
 			try {
 				const response = await adminTicketsAPI.reorder({ tickets: reordered.map(ticket => ({ id: ticket.id, order: ticket.order ?? 0 })) });
-				if (!response.success) throw new Error(response.message);
+				if (!response.success) throw new Error(response.message || t.unknownError);
 				if (eventIdRef.current === targetEventId) showAlert(t.orderSaved, "success");
 			} catch (error) {
 				// Roll back the optimistic update, unless the user has switched event in the meantime.
@@ -282,7 +289,7 @@ export default function TicketsPage() {
 				dispatch({ type: "setSorting", value: false });
 			}
 		},
-		[showAlert, t.orderSaved, t.reorderFailed]
+		[showAlert, t.orderSaved, t.reorderFailed, t.unknownError]
 	);
 
 	function handleDragEnd(event: DragEndEvent) {
@@ -323,6 +330,7 @@ export default function TicketsPage() {
 
 	const ticketsWithStatus = useMemo((): TicketDisplay[] => {
 		const now = new Date();
+		const priceFormatter = new Intl.NumberFormat(locale, { style: "currency", currency: "TWD", maximumFractionDigits: 0 });
 		return tickets.map(ticket => {
 			const status =
 				ticket.saleStart && new Date(ticket.saleStart) > now
@@ -337,6 +345,7 @@ export default function TicketsPage() {
 				displayName: getTicketName(ticket, locale),
 				formattedSaleStart: formatTicketDateTime(ticket.saleStart),
 				formattedSaleEnd: formatTicketDateTime(ticket.saleEnd),
+				formattedPrice: priceFormatter.format(ticket.price),
 				statusLabel: status.label,
 				statusTone: status.tone
 			};
@@ -405,7 +414,10 @@ export default function TicketsPage() {
 	);
 
 	let content: ReactNode;
-	if (!eventId) {
+	if (!hydrated) {
+		// The selected event lives in localStorage, so it is unknown until hydration finishes.
+		content = <PageSkeleton rows={4} />;
+	} else if (!eventId) {
 		content = <EmptyState icon={CalendarDays} title={t.noEventTitle} description={t.noEventDescription} />;
 	} else if (loadError && tickets.length === 0) {
 		content = (
@@ -433,17 +445,32 @@ export default function TicketsPage() {
 		);
 	} else {
 		content = (
-			<DndContext
-				sensors={sensors}
-				collisionDetection={closestCenter}
-				onDragEnd={handleDragEnd}
-				modifiers={[restrictToVerticalAxis]}
-				accessibility={{ announcements, screenReaderInstructions: { draggable: t.dragInstructions } }}
-			>
-				<SortableContext items={tickets.map(ticket => ticket.id)} strategy={verticalListSortingStrategy}>
-					<SortableDataTable columns={columns} data={ticketsWithStatus} isLoading={isLoading} />
-				</SortableContext>
-			</DndContext>
+			<>
+				{loadError && (
+					<div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm text-destructive">
+						<CircleAlert className="size-4 shrink-0" />
+						<span className="min-w-0 flex-1">
+							{t.refreshFailed}
+							{loadError}
+						</span>
+						<Button variant="outline" size="sm" onClick={() => void loadTickets(eventId, { silent: true })}>
+							<RefreshCw className="size-4" />
+							{t.retry}
+						</Button>
+					</div>
+				)}
+				<DndContext
+					sensors={sensors}
+					collisionDetection={closestCenter}
+					onDragEnd={handleDragEnd}
+					modifiers={[restrictToVerticalAxis]}
+					accessibility={{ announcements, screenReaderInstructions: { draggable: t.dragInstructions } }}
+				>
+					<SortableContext items={tickets.map(ticket => ticket.id)} strategy={verticalListSortingStrategy}>
+						<SortableDataTable columns={columns} data={ticketsWithStatus} isLoading={isLoading} />
+					</SortableContext>
+				</DndContext>
+			</>
 		);
 	}
 

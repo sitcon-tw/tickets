@@ -3,7 +3,7 @@
 import Confirm from "@/components/Confirm";
 import Text from "@/components/input/Text";
 import MarkdownContent from "@/components/MarkdownContent";
-import PageSpinner from "@/components/PageSpinner";
+import Spinner from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
@@ -17,16 +17,16 @@ import { CheckCircle2, Ticket as TicketIcon, XCircle } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useEffect, useReducer, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { readStoredTicketSelection, writeStoredTicketSelection } from "@/lib/utils/ticketSelection";
 import { z } from "zod/v4";
 
-const formDataStorageKey = "formData:v1";
-const legacyFormDataStorageKey = "formData";
 type TicketItem = z.infer<typeof PublicTicketListItemSchema>;
 type CodeVerificationStatus = "idle" | "valid" | "invalid";
 
 type TicketsState = {
 	tickets: TicketItem[];
 	isLoading: boolean;
+	loadFailed: boolean;
 	selectedTicket: TicketItem | null;
 	isConfirming: boolean;
 	isSubmitting: boolean;
@@ -40,6 +40,7 @@ type TicketsState = {
 
 type TicketsAction =
 	| { type: "ticketsLoaded"; tickets: TicketItem[] }
+	| { type: "ticketsLoadFailed" }
 	| { type: "loadingFinished" }
 	| { type: "ticketSelected"; ticket: TicketItem }
 	| { type: "confirmationVisibilityChanged"; isConfirming: boolean }
@@ -54,6 +55,7 @@ type TicketsAction =
 const initialTicketsState: TicketsState = {
 	tickets: [],
 	isLoading: true,
+	loadFailed: false,
 	selectedTicket: null,
 	isConfirming: false,
 	isSubmitting: false,
@@ -68,7 +70,9 @@ const initialTicketsState: TicketsState = {
 function ticketsReducer(state: TicketsState, action: TicketsAction): TicketsState {
 	switch (action.type) {
 		case "ticketsLoaded":
-			return { ...state, tickets: action.tickets };
+			return { ...state, tickets: action.tickets, loadFailed: false };
+		case "ticketsLoadFailed":
+			return { ...state, loadFailed: true };
 		case "loadingFinished":
 			return { ...state, isLoading: false };
 		case "ticketSelected":
@@ -163,12 +167,14 @@ function TicketSummary({ ticket, locale, t, children }: { ticket: TicketItem; lo
 
 function TicketsGrid({
 	isLoading,
+	loadFailed,
 	tickets,
 	locale,
 	t,
 	onTicketSelect
 }: {
 	isLoading: boolean;
+	loadFailed: boolean;
 	tickets: TicketItem[];
 	locale: string;
 	t: TicketTranslations;
@@ -177,11 +183,16 @@ function TicketsGrid({
 	return (
 		<div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4">
 			{isLoading && tickets.length === 0 && (
-				<div className="flex flex-col items-center justify-center gap-4 p-12 opacity-70 h-[500px]">
-					<PageSpinner />
+				<div className="flex flex-col items-center justify-center gap-4 p-12 opacity-70 h-[500px] md:col-span-2">
+					<Spinner size="lg" />
+					<p>{t.loadingTickets}</p>
 				</div>
 			)}
-			{!isLoading && tickets.length === 0 ? <p>{t.selectTicketHint}</p> : null}
+			{!isLoading && tickets.length === 0 ? (
+				<p role={loadFailed ? "alert" : undefined} className={`md:col-span-2 py-8 text-center ${loadFailed ? "text-destructive" : "text-muted-foreground"}`}>
+					{loadFailed ? t.loadTicketsFailed : t.noTickets}
+				</p>
+			) : null}
 			{tickets.map(ticket => {
 				const isExpired = isTicketExpired(ticket);
 				const isSoldOut = isTicketSoldOut(ticket);
@@ -368,78 +379,87 @@ function animateTicketSelection(element: HTMLElement, ticketAnimationRef: RefObj
 const ticketsTranslations = {
 	time: {
 		"zh-Hant": "報名時間：",
-		"zh-Hans": "报名时间：",
 		en: "Registration Time: "
 	},
 	remaining: {
 		"zh-Hant": "剩餘",
-		"zh-Hans": "剩余",
 		en: "Remaining"
 	},
 	confirm: {
 		"zh-Hant": "確認報名",
-		"zh-Hans": "确认报名",
 		en: "Confirm Registration"
 	},
 	cannotRegister: {
 		"zh-Hant": "你已經報名過了！",
-		"zh-Hans": "你已经报名过了！",
 		en: "You have already registered!"
 	},
 	registrationEnded: {
 		"zh-Hant": "報名已截止",
-		"zh-Hans": "报名已截止",
 		en: "Registration Ended"
 	},
 	ticketSaleEnded: {
 		"zh-Hant": "此票種報名時間已結束",
-		"zh-Hans": "此票种报名时间已结束",
 		en: "This ticket's registration period has ended"
 	},
 	ticketNotYetAvailable: {
 		"zh-Hant": "此票種尚未開放報名",
-		"zh-Hans": "此票种尚未开放报名",
 		en: "This ticket is not yet available for registration"
 	},
 	soldOut: {
 		"zh-Hant": "已售完",
-		"zh-Hans": "已售完",
 		en: "Sold Out"
 	},
 	ticketSoldOut: {
 		"zh-Hant": "此票種已售完",
-		"zh-Hans": "此票种已售完",
 		en: "This ticket is sold out"
 	},
 	invitationCode: {
 		"zh-Hant": "邀請碼",
-		"zh-Hans": "邀请码",
 		en: "Invitation Code"
 	},
 	verifyCode: {
 		"zh-Hant": "驗證",
-		"zh-Hans": "验证",
 		en: "Verify"
 	},
 	verifying: {
 		"zh-Hant": "驗證中...",
-		"zh-Hans": "验证中...",
 		en: "Verifying..."
 	},
 	codeValid: {
 		"zh-Hant": "邀請碼有效",
-		"zh-Hans": "邀请码有效",
 		en: "Code is valid"
 	},
 	codeInvalid: {
 		"zh-Hant": "邀請碼無效或已過期",
-		"zh-Hans": "邀请码无效或已过期",
 		en: "Code is invalid or expired"
 	},
 	enterCodeFirst: {
 		"zh-Hant": "請先驗證邀請碼",
-		"zh-Hans": "请先验证邀请码",
 		en: "Please verify invitation code first"
+	},
+	loadingTickets: {
+		"zh-Hant": "載入票種中...",
+		en: "Loading tickets..."
+	},
+	noTickets: {
+		"zh-Hant": "此活動目前沒有可報名的票種",
+		en: "There are no tickets available for this event yet"
+	},
+	loadTicketsFailed: {
+		"zh-Hant": "票種載入失敗，請重新整理頁面再試一次",
+		en: "Failed to load tickets. Please refresh the page and try again"
+	},
+	holdFailed: {
+		"zh-Hant": "無法保留座位：",
+		en: "Couldn't hold your seat: "
+	},
+	unknownError: {
+		"zh-Hant": "發生未知的錯誤",
+		en: "An unknown error occurred"
+	},
+	prepareFailed: {
+		"zh-Hant": "無法開始報名，請稍後再試",
+		en: "Couldn't start the registration. Please try again later"
 	}
 };
 export default function Tickets({ eventId, eventSlug }: TicketsProps) {
@@ -450,7 +470,7 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 	const t = getTranslations(locale, ticketsTranslations);
 
 	const [state, dispatch] = useReducer(ticketsReducer, initialTicketsState);
-	const { tickets, isLoading, selectedTicket, isConfirming, isSubmitting, canRegister, isMounted, invitationCode, isVerifyingCode, codeVerificationStatus, verificationMessage } = state;
+	const { tickets, isLoading, loadFailed, selectedTicket, isConfirming, isSubmitting, canRegister, isMounted, invitationCode, isVerifyingCode, codeVerificationStatus, verificationMessage } = state;
 
 	const ticketAnimationRef = useRef<HTMLDivElement>(null);
 	const ticketConfirmRef = useRef<HTMLDivElement>(null);
@@ -498,13 +518,11 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 		dispatch({ type: "ticketSelected", ticket });
 
 		try {
-			const formData = {
+			writeStoredTicketSelection({
 				ticketId: ticket.id,
 				eventId: eventId,
 				referralCode: localStorage.getItem("referralCode") || undefined
-			};
-			localStorage.setItem(formDataStorageKey, JSON.stringify(formData));
-			localStorage.removeItem(legacyFormDataStorageKey);
+			});
 		} catch (error) {
 			console.warn("Unable to access localStorage", error);
 		}
@@ -528,12 +546,17 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 		dispatch({ type: "submittingChanged", isSubmitting: true });
 
 		try {
+			// Logged-out visitors (e.g. from a referral link) go to login first and come back to this event
+			// A failed session check is not treated as logged out; the hold request below reports real errors.
+			const session = await authAPI.getSession().catch(() => "unknown" as const);
+			if (!session) {
+				router.push(`/login/?returnUrl=${encodeURIComponent(`/${locale}/${eventSlug}`)}`);
+				return;
+			}
+
 			// Store invitation code in localStorage if it was verified
 			if (selectedTicket.requireInviteCode && invitationCode.trim()) {
-				const formData = JSON.parse(localStorage.getItem(formDataStorageKey) || localStorage.getItem(legacyFormDataStorageKey) || "{}");
-				formData.invitationCode = invitationCode.trim();
-				localStorage.setItem(formDataStorageKey, JSON.stringify(formData));
-				localStorage.removeItem(legacyFormDataStorageKey);
+				writeStoredTicketSelection({ ...readStoredTicketSelection(), invitationCode: invitationCode.trim() });
 			}
 
 			let needsVerification = false;
@@ -555,8 +578,8 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 			try {
 				await registrationsAPI.hold({ eventId, ticketId: selectedTicket.id, invitationCode: selectedTicket.requireInviteCode ? invitationCode.trim() : undefined });
 			} catch (error) {
-				const message = error instanceof Error ? error.message : "Unknown error";
-				showAlert(message.includes("已售完") ? t.ticketSoldOut : message, "error");
+				const message = error instanceof Error && error.message ? error.message : t.unknownError;
+				showAlert(message.includes("已售完") ? t.ticketSoldOut : t.holdFailed + message, "error");
 				dispatch({ type: "submittingChanged", isSubmitting: false });
 				return;
 			}
@@ -564,6 +587,7 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 			router.push(`/${eventSlug}/form`);
 		} catch (error) {
 			console.error("Failed to prepare registration:", error);
+			showAlert(t.prepareFailed, "error");
 			dispatch({ type: "submittingChanged", isSubmitting: false });
 		}
 	}
@@ -596,9 +620,12 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 
 				if (ticketsData.success && Array.isArray(ticketsData.data)) {
 					dispatch({ type: "ticketsLoaded", tickets: ticketsData.data });
+				} else {
+					dispatch({ type: "ticketsLoadFailed" });
 				}
 			} catch (error) {
 				console.error("Failed to load tickets", error);
+				dispatch({ type: "ticketsLoadFailed" });
 			} finally {
 				dispatch({ type: "loadingFinished" });
 			}
@@ -635,9 +662,10 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 			if (await checkAuth()) {
 				await checkRegistrationStatus();
 			}
-
-			dispatch({ type: "mounted" });
 		}
+
+		// The animation ticket is portalled to <body>, which only exists on the client
+		dispatch({ type: "mounted" });
 
 		void init();
 
@@ -656,7 +684,7 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 	return (
 		<>
 			<div className="max-w-4xl mx-auto w-full">
-				<TicketsGrid isLoading={isLoading} tickets={tickets} locale={locale} t={t} onTicketSelect={handleTicketSelect} />
+				<TicketsGrid isLoading={isLoading} loadFailed={loadFailed} tickets={tickets} locale={locale} t={t} onTicketSelect={handleTicketSelect} />
 				<Confirm isOpen={Boolean(selectedTicket)} onClose={closeConfirm} isConfirming={isConfirming}>
 					{selectedTicket ? (
 						<TicketConfirmContent
@@ -678,8 +706,6 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 				</Confirm>
 				{/* Animation ticket - rendered at body level via portal */}
 				{isMounted && typeof window !== "undefined" && createPortal(<AnimatedTicket selectedTicket={selectedTicket} locale={locale} t={t} ticketAnimationRef={ticketAnimationRef} />, document.body)}
-				{/* Animation ticket */}
-				<AnimatedTicket selectedTicket={selectedTicket} locale={locale} t={t} ticketAnimationRef={ticketAnimationRef} />
 			</div>
 		</>
 	);

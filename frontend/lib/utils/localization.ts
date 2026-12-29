@@ -21,13 +21,21 @@ export function getLocalizedText(obj: LocalizedText | string | undefined | null,
 	if (obj[locale]) return obj[locale];
 
 	// Fallback to other languages if available
-	const localePriority = ["en", "zh-Hant", "zh-Hans"];
+	const localePriority = ["en", "zh-Hant"];
 	for (const lang of localePriority) {
 		if (obj[lang]) return obj[lang];
 	}
 
 	// Final fallback
 	return fallback;
+}
+
+/**
+ * Text for page metadata: the requested locale, then zh-Hant, en, then any translation
+ */
+export function getMetadataText(text: LocalizedText | null | undefined, locale: string, fallback: string): string {
+	if (!text) return fallback;
+	return text[locale] || text["zh-Hant"] || text["en"] || Object.values(text)[0] || fallback;
 }
 
 /**
@@ -48,5 +56,5 @@ export function normalizeFormFieldOption(opt: FormFieldOption): LocalizedText {
  */
 export function getOptionValue(option: LocalizedText | string): string {
 	if (typeof option === "string") return option;
-	return option["en"] || option["zh-Hant"] || option["zh-Hans"] || Object.values(option).find(Boolean) || "";
+	return option["en"] || option["zh-Hant"] || Object.values(option).find(Boolean) || "";
 }

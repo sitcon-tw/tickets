@@ -6,10 +6,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import type { Event } from "@sitcontix/types";
+import { getLocalizedText } from "@/lib/utils/localization";
+import { eventThemeList } from "@/themes/registry";
+import { isEventThemeId, type Event } from "@sitcontix/types";
 import { AlertCircle, Check } from "lucide-react";
+import { useLocale } from "next-intl";
 import type { Dispatch, FormEvent, ReactNode } from "react";
 import { tabOrder, tabsWithErrors, type EventFormErrors, type EventFormState, type EventFormTextField, type EventLanguage, type EventsPageAction, type EventTab } from "./event-form";
 
@@ -21,18 +25,15 @@ const languagePlaceholders: Record<EventLanguage, { plainDesc: string; locationT
 	"zh-Hant": {
 		plainDesc: "純文字描述，不含 Markdown 格式",
 		locationText: "例如：中央研究院人文社會科學館"
-	},
-	"zh-Hans": {
-		plainDesc: "纯文字描述，不含 Markdown 格式",
-		locationText: "例如：中央研究院人文社会科学馆"
 	}
 };
 
 const languageConfig: { value: EventLanguage; label: string; fields: { name: EventFormTextField; desc: EventFormTextField; plainDesc: EventFormTextField; location: EventFormTextField } }[] = [
 	{ value: "en", label: "English", fields: { name: "nameEn", desc: "descEn", plainDesc: "plainDescEn", location: "locationTextEn" } },
-	{ value: "zh-Hant", label: "繁體中文", fields: { name: "nameZhHant", desc: "descZhHant", plainDesc: "plainDescZhHant", location: "locationTextZhHant" } },
-	{ value: "zh-Hans", label: "简体中文", fields: { name: "nameZhHans", desc: "descZhHans", plainDesc: "plainDescZhHans", location: "locationTextZhHans" } }
+	{ value: "zh-Hant", label: "繁體中文", fields: { name: "nameZhHant", desc: "descZhHant", plainDesc: "plainDescZhHant", location: "locationTextZhHant" } }
 ];
+
+const DEFAULT_THEME_VALUE = "__default";
 
 type FieldProps = {
 	id: string;
@@ -101,10 +102,12 @@ type EventEditorDialogProps = {
 export function EventEditorDialog({ open, editingEvent, activeTab, form, errors, submitError, isSaving, slugPreviewBase, t, dispatch, onSubmit, onRequestClose }: EventEditorDialogProps) {
 	const errorTabs = tabsWithErrors(errors);
 	const errorCount = Object.keys(errors).length;
-	const tabLabels: Record<EventTab, string> = { info: t.eventInfo, en: "English", "zh-Hant": "繁體中文", "zh-Hans": "简体中文" };
+	const tabLabels: Record<EventTab, string> = { info: t.eventInfo, en: "English", "zh-Hant": "繁體中文" };
 
 	const setText = (field: EventFormTextField) => (value: string) => dispatch({ type: "setFormText", field, value });
 	const setBool = (field: "hideEvent" | "useOpass") => (checked: boolean | "indeterminate") => dispatch({ type: "setFormBoolean", field, value: checked === true });
+	const setTheme = (value: string) => dispatch({ type: "setFormTheme", value: isEventThemeId(value) ? value : "" });
+	const locale = useLocale();
 
 	function tabIndicator(tab: EventTab, filled?: boolean) {
 		if (errorTabs.has(tab)) {
@@ -167,7 +170,7 @@ export function EventEditorDialog({ open, editingEvent, activeTab, form, errors,
 						)}
 
 						<Tabs value={activeTab} onValueChange={value => dispatch({ type: "setActiveTab", value: value as EventTab })}>
-							<TabsList className="grid h-auto w-full grid-cols-4">
+							<TabsList className="grid h-auto w-full grid-cols-3">
 								<TabsTrigger value="info" className="py-1.5">
 									{t.eventInfo}
 									{tabIndicator("info")}
@@ -214,6 +217,18 @@ export function EventEditorDialog({ open, editingEvent, activeTab, form, errors,
 											/>
 										)}
 									</Field>
+									<Field id="favicon" label={t.favicon} error={errors.favicon} hint={t.faviconHint}>
+										{aria => (
+											<Input
+												id="favicon"
+												type="url"
+												value={form.favicon}
+												onChange={e => setText("favicon")(e.target.value)}
+												placeholder="https://raw.githubusercontent.com/sitcon-tw/...png"
+												{...aria}
+											/>
+										)}
+									</Field>
 								</Section>
 
 								<Section title={t.sectionSchedule} description={t.timezoneHint}>
@@ -239,6 +254,25 @@ export function EventEditorDialog({ open, editingEvent, activeTab, form, errors,
 								</Section>
 
 								<Section title={t.sectionOptions}>
+									<Field id="theme" label={t.theme} hint={t.themeHint}>
+										{aria => (
+											// Radix Select can't use "" as an item value, so the default look uses a sentinel
+											<Select value={form.theme || DEFAULT_THEME_VALUE} onValueChange={setTheme}>
+												<SelectTrigger id="theme" className="w-full sm:w-72" {...aria}>
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													<SelectItem value={DEFAULT_THEME_VALUE}>{t.themeDefault}</SelectItem>
+													{eventThemeList.map(theme => (
+														<SelectItem key={theme.id} value={theme.id}>
+															<span aria-hidden="true" className="size-3 shrink-0 rounded-full border" style={{ backgroundColor: theme.swatch }} />
+															{getLocalizedText(theme.name, locale, theme.id)}
+														</SelectItem>
+													))}
+												</SelectContent>
+											</Select>
+										)}
+									</Field>
 									<div className="flex items-start gap-3">
 										<Checkbox id="hideEvent" className="mt-0.5" checked={form.hideEvent} onCheckedChange={setBool("hideEvent")} />
 										<div className="grid gap-1">

@@ -3,23 +3,39 @@
 import { FormField } from "@/components/form/FormField";
 import Checkbox from "@/components/input/Checkbox";
 import Text from "@/components/input/Text";
-import PageSpinner from "@/components/PageSpinner";
+import Spinner from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { eventsAPI, referralsAPI, registrationsAPI, smsVerificationAPI, ticketsAPI } from "@/lib/api/endpoints";
 import type { FormDataType } from "@/lib/types/data";
-import { focusFormField, getFormErrorMessages, getFormErrorsFromApiError, normalizeTicketFormFields } from "@/lib/utils/formFields";
+import { focusFormField, getFormErrorMessages, getFormErrorsFromApiError, normalizeTicketFormFields, toFormData } from "@/lib/utils/formFields";
 import { getLocalizedText } from "@/lib/utils/localization";
+import { legacyTicketSelectionStorageKey, readStoredTicketSelection, ticketSelectionStorageKey } from "@/lib/utils/ticketSelection";
 import { getVisibleFieldIds, LocalizedText, pruneFormData, TicketFormField, validateFormData } from "@sitcontix/types";
 import { ChevronLeft } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useParams } from "next/navigation";
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { z } from "zod/v4";
 
-const formDataStorageKey = "formData:v1";
-const legacyFormDataStorageKey = "formData";
+const AutosaveSchema = z.object({
+	formData: z.unknown().optional(),
+	referralCode: z.string().optional().catch(undefined),
+	savedAt: z.number().optional().catch(undefined)
+});
+
+/** The autosaved draft, or null when it is not valid JSON of the expected shape. */
+function parseAutosave(raw: string): z.infer<typeof AutosaveSchema> | null {
+	try {
+		const parsed = AutosaveSchema.safeParse(JSON.parse(raw));
+		return parsed.success ? parsed.data : null;
+	} catch {
+		return null;
+	}
+}
+
 const TERMS_FIELD_ID = "agreeToTerms";
 const VISIBILITY_REFRESH_MS = 30_000;
 
@@ -100,143 +116,127 @@ function formPageReducer(state: FormPageState, action: FormPageAction): FormPage
 const formPageTranslations = {
 	noTicketAlert: {
 		"zh-Hant": "未指定票種，請重新選擇",
-		"zh-Hans": "未指定票种，请重新选择",
 		en: "No ticket specified, please select again"
 	},
 	incompleteFormAlert: {
 		"zh-Hant": "表單資料不完整，請重新選擇票種",
-		"zh-Hans": "表单资料不完整，请重新选择票种",
 		en: "Form data incomplete, please select ticket again"
 	},
 	registrationFailedAlert: {
 		"zh-Hant": "報名失敗：",
-		"zh-Hans": "报名失败：",
 		en: "Registration failed: "
 	},
 	pleaseSelect: {
 		"zh-Hant": "請選擇...",
-		"zh-Hans": "请选择...",
 		en: "Please select..."
 	},
 	seatHeld: {
 		"zh-Hant": "座位已為你保留，請於時限內完成報名",
-		"zh-Hans": "座位已为你保留，请于时限内完成报名",
 		en: "Your seat is held. Complete your registration before the timer runs out"
 	},
 	holdExpired: {
 		"zh-Hant": "保留時間已過，座位已釋出，請重新選擇票種",
-		"zh-Hans": "保留时间已过，座位已释放，请重新选择票种",
 		en: "Your seat hold expired and the seat was released. Please select a ticket again"
 	},
 	reselectTicket: {
 		"zh-Hant": "重新選擇票種",
-		"zh-Hans": "重新选择票种",
 		en: "Reselect Ticket"
 	},
 	fillForm: {
 		"zh-Hant": "填寫報名資訊",
-		"zh-Hans": "填写报名资讯",
 		en: "Fill Registration Form"
 	},
 	ticketLabel: {
 		"zh-Hant": "票種",
-		"zh-Hans": "票种",
 		en: "Ticket"
 	},
 	loadingForm: {
 		"zh-Hant": "載入表單中...",
-		"zh-Hans": "载入表单中...",
 		en: "Loading form..."
 	},
 	loadFormFailed: {
 		"zh-Hant": "載入表單失敗：",
-		"zh-Hans": "载入表单失败：",
 		en: "Failed to load form: "
 	},
 	eventNotFound: {
 		"zh-Hant": "找不到此活動",
-		"zh-Hans": "找不到此活动",
 		en: "Event not found"
 	},
 	referralCode: {
 		"zh-Hant": "推薦碼",
-		"zh-Hans": "推荐码",
 		en: "Referral Code"
 	},
 	referralCodeOptional: {
 		"zh-Hant": "推薦碼（選填）",
-		"zh-Hans": "推荐码（选填）",
 		en: "Referral Code (Optional)"
 	},
 	referredBy: {
 		"zh-Hant": "推薦人：",
-		"zh-Hans": "推荐人：",
 		en: "Referred by: "
 	},
 	referralCodeInvalid: {
 		"zh-Hant": "推薦碼無效",
-		"zh-Hans": "推荐码无效",
 		en: "Invalid referral code"
 	},
 	submitRegistration: {
 		"zh-Hant": "提交報名",
-		"zh-Hans": "提交报名",
 		en: "Submit Registration"
 	},
 	agreeToTermsPrefix: {
 		"zh-Hant": "我已閱讀並同意",
-		"zh-Hans": "我已阅读并同意",
 		en: "I have read and agree to the "
 	},
 	termsLinkText: {
 		"zh-Hant": "服務條款與隱私政策",
-		"zh-Hans": "服务条款与隐私政策",
 		en: "Terms and Privacy Policy"
 	},
 	termsRequired: {
 		"zh-Hant": "請先同意服務條款與隱私政策",
-		"zh-Hans": "请先同意服务条款与隐私政策",
 		en: "Please agree to the Terms and Privacy Policy"
 	},
 	checkFields: {
 		"zh-Hant": "請檢查標示的欄位後再提交",
-		"zh-Hans": "请检查标示的栏位后再提交",
 		en: "Please check the highlighted fields and submit again"
 	},
 	formChanged: {
 		"zh-Hant": "表單內容已更新，請重新檢查後再提交",
-		"zh-Hans": "表单内容已更新，请重新检查后再提交",
 		en: "The form has changed, please review it and submit again"
 	},
 	ticketSaleEnded: {
 		"zh-Hant": "此票種報名時間已結束",
-		"zh-Hans": "此票种报名时间已结束",
 		en: "This ticket's registration period has ended"
 	},
 	ticketNotYetAvailable: {
 		"zh-Hant": "此票種尚未開放報名",
-		"zh-Hans": "此票种尚未开放报名",
 		en: "Registration for this ticket has not opened yet"
 	},
 	ticketSoldOut: {
 		"zh-Hant": "此票種已售完",
-		"zh-Hans": "此票种已售完",
 		en: "This ticket is sold out"
 	},
 	phoneVerificationRequired: {
 		"zh-Hant": "此票種需要先驗證手機號碼才能報名",
-		"zh-Hans": "此票种需要先验证手机号码才能报名",
 		en: "This ticket requires a verified phone number before you can register"
 	},
 	verifyPhone: {
 		"zh-Hant": "前往驗證手機號碼",
-		"zh-Hans": "前往验证手机号码",
 		en: "Verify phone number"
 	},
 	autosaveRestored: {
 		"zh-Hant": "已自動恢復您之前填寫的表單資料",
-		"zh-Hans": "已自动恢复您之前填写的表单资料",
 		en: "Your previously entered form data has been restored"
+	},
+	unknownError: {
+		"zh-Hant": "發生未知的錯誤",
+		en: "An unknown error occurred"
+	},
+	loadTicketFailed: {
+		"zh-Hant": "無法載入票種資訊",
+		en: "Failed to load ticket information"
+	},
+	loadFormFieldsFailed: {
+		"zh-Hant": "無法載入表單欄位",
+		en: "Failed to load form fields"
 	}
 };
 
@@ -312,7 +312,7 @@ function RegistrationFormView({
 
 				{loading && (
 					<div className="flex flex-col items-center justify-center gap-4 p-12 opacity-70">
-						<PageSpinner />
+						<Spinner size="lg" />
 						<p>{t.loadingForm}</p>
 					</div>
 				)}
@@ -321,14 +321,14 @@ function RegistrationFormView({
 					<div className="p-8 text-center">
 						{error.kind === "verification" ? (
 							<>
-								<p className="mb-4 text-red-600">{t.phoneVerificationRequired}</p>
+								<p className="mb-4 text-destructive">{t.phoneVerificationRequired}</p>
 								<Button asChild>
 									<Link href={verifyHref}>{t.verifyPhone}</Link>
 								</Button>
 							</>
 						) : (
 							<>
-								<p className="mb-4 text-red-600">
+								<p className="mb-4 text-destructive">
 									{error.kind === "failed" && t.loadFormFailed}
 									{error.message}
 								</p>
@@ -426,6 +426,7 @@ export default function FormPage() {
 	const [hold, setHold] = useState<{ id: string; expiresAt: number } | null>(null);
 	const [holdNow, setHoldNow] = useState(() => Date.now());
 	const holdRequestRef = useRef<ReturnType<typeof registrationsAPI.hold> | null>(null);
+	const holdExpiryHandledRef = useRef(false);
 	const eventIdRef = useRef<string | null>(null);
 	const invitationCodeRef = useRef("");
 	const autosaveRestoredRef = useRef(false);
@@ -471,11 +472,15 @@ export default function FormPage() {
 		return () => clearInterval(timer);
 	}, [holdExpiresAt]);
 
+	const isHoldExpired = holdRemainingMs !== null && holdRemainingMs <= 0;
+
 	useEffect(() => {
-		if (holdRemainingMs === null || holdRemainingMs > 0) return;
+		// Handle expiry only once, and never while a submission is in flight (the server decides that one).
+		if (!isHoldExpired || isSubmitting || holdExpiryHandledRef.current) return;
+		holdExpiryHandledRef.current = true;
 		showAlert(t.holdExpired, "warning");
 		router.push(eventPath);
-	}, [holdRemainingMs, showAlert, router, eventPath, t.holdExpired]);
+	}, [isHoldExpired, isSubmitting, showAlert, router, eventPath, t.holdExpired]);
 
 	async function handleBack() {
 		// Give the seat back right away instead of waiting for the hold to expire
@@ -525,8 +530,8 @@ export default function FormPage() {
 			const result = await registrationsAPI.create(registrationData);
 
 			if (result.success) {
-				localStorage.removeItem(formDataStorageKey);
-				localStorage.removeItem(legacyFormDataStorageKey);
+				localStorage.removeItem(ticketSelectionStorageKey);
+				localStorage.removeItem(legacyTicketSelectionStorageKey);
 				localStorage.removeItem("referralCode");
 				localStorage.removeItem("invitationCode");
 				// Clear autosaved form data on successful submission
@@ -554,7 +559,7 @@ export default function FormPage() {
 					showAlert(t.formChanged, "warning");
 				}
 			} else {
-				showAlert(t.registrationFailedAlert + (error instanceof Error ? error.message : "Unknown error"), "error");
+				showAlert(t.registrationFailedAlert + (error instanceof Error && error.message ? error.message : t.unknownError), "error");
 			}
 			dispatchFormPage({ type: "submitFailed" });
 		}
@@ -563,22 +568,15 @@ export default function FormPage() {
 	useEffect(() => {
 		async function initForm() {
 			try {
-				const storedData = localStorage.getItem(formDataStorageKey) || localStorage.getItem(legacyFormDataStorageKey);
-				let parsedData: { ticketId?: string; eventId?: string; referralCode?: string; invitationCode?: string } | null = null;
-				try {
-					parsedData = storedData ? JSON.parse(storedData) : null;
-				} catch {
-					parsedData = null;
-				}
+				const parsedData = readStoredTicketSelection();
 				if (!parsedData?.ticketId || !parsedData.eventId) {
 					dispatchFormPage({ type: "unavailable", message: t.noTicketAlert });
 					return;
 				}
 
-				const [eventsResponse, ticketResponse] = await Promise.all([eventsAPI.getAll(), ticketsAPI.getTicket(parsedData.ticketId)]);
+				const [currentEvent, ticketResponse] = await Promise.all([eventsAPI.findBySlug(eventSlug), ticketsAPI.getTicket(parsedData.ticketId)]);
 
 				// The stored ticket must belong to the event in the URL, otherwise it is left over from another event.
-				const currentEvent = eventsResponse.success ? eventsResponse.data.find(event => event.slug === eventSlug || event.id.slice(-6) === eventSlug) : undefined;
 				if (!currentEvent) {
 					dispatchFormPage({ type: "loadFailed", message: t.eventNotFound });
 					return;
@@ -594,7 +592,7 @@ export default function FormPage() {
 				invitationCodeRef.current = parsedData.invitationCode || "";
 
 				if (!ticketResponse.success) {
-					throw new Error(ticketResponse.message || "Failed to load ticket information");
+					throw new Error(ticketResponse.message || t.loadTicketFailed);
 				}
 
 				const ticket = ticketResponse.data;
@@ -634,25 +632,25 @@ export default function FormPage() {
 					setHoldNow(Date.now());
 				} catch (error) {
 					holdRequestRef.current = null;
-					const message = error instanceof Error ? error.message : "Unknown error";
+					const message = error instanceof Error && error.message ? error.message : t.unknownError;
 					dispatchFormPage({ type: "unavailable", message: message.includes("已售完") ? t.ticketSoldOut : message });
 					return;
 				}
 
 				const formFieldsData = await ticketsAPI.getFormFields(parsedData.ticketId);
 				if (!formFieldsData.success) {
-					throw new Error(formFieldsData.message || "Failed to load form fields");
+					throw new Error(formFieldsData.message || t.loadFormFieldsFailed);
 				}
 
 				dispatchFormPage({ type: "formLoaded", formFields: normalizeTicketFormFields(formFieldsData.data || [], parsedData.eventId), ticketName: ticket.name });
 			} catch (error) {
 				console.error("Failed to initialize form:", error);
-				dispatchFormPage({ type: "loadFailed", message: error instanceof Error ? error.message : "Unknown error" });
+				dispatchFormPage({ type: "loadFailed", message: error instanceof Error && error.message ? error.message : t.unknownError });
 			}
 		}
 
 		void initForm();
-	}, [eventSlug, t.noTicketAlert, t.eventNotFound, t.ticketSaleEnded, t.ticketNotYetAvailable, t.ticketSoldOut]);
+	}, [eventSlug, t.noTicketAlert, t.eventNotFound, t.ticketSaleEnded, t.ticketNotYetAvailable, t.ticketSoldOut, t.unknownError, t.loadTicketFailed, t.loadFormFieldsFailed]);
 
 	// Look up who the code belongs to so the form can show the referrer next to it.
 	useEffect(() => {
@@ -691,15 +689,15 @@ export default function FormPage() {
 		try {
 			const savedData = localStorage.getItem(autosaveKey);
 			if (savedData) {
-				const parsed = JSON.parse(savedData);
+				const parsed = parseAutosave(savedData);
 
 				const twentyFourHours = 24 * 60 * 60 * 1000;
-				if (parsed.savedAt && Date.now() - parsed.savedAt < twentyFourHours) {
+				if (parsed?.savedAt && Date.now() - parsed.savedAt < twentyFourHours) {
 					// Only answers to fields that still exist can be restored.
 					const fieldIds = new Set(formFields.map(field => field.id));
-					const savedAnswers: FormDataType = parsed.formData && typeof parsed.formData === "object" ? parsed.formData : {};
+					const savedAnswers = toFormData(parsed.formData);
 					const restoredAnswers = Object.fromEntries(Object.entries(savedAnswers).filter(([fieldId]) => fieldIds.has(fieldId)));
-					const restoredReferralCode = typeof parsed.referralCode === "string" ? parsed.referralCode : "";
+					const restoredReferralCode = parsed.referralCode ?? "";
 
 					if (Object.keys(restoredAnswers).length > 0 || restoredReferralCode) {
 						dispatchAutosavedForm({ type: "restore", formData: restoredAnswers, referralCode: restoredReferralCode });

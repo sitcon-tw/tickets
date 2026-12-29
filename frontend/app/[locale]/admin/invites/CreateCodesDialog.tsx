@@ -16,7 +16,7 @@ import type { Ticket } from "@sitcontix/types";
 import { useLocale } from "next-intl";
 import { useState } from "react";
 
-import { errorMessage, parseTaipeiInput, runInChunks } from "./lib";
+import { codesFromCsv, errorMessage, parseTaipeiInput, runInChunks } from "./lib";
 
 type Mode = "generate" | "import";
 
@@ -33,58 +33,58 @@ export function CreateCodesDialog({ tickets, onClose, onCreated }: CreateCodesDi
 	const locale = useLocale();
 	const { showAlert } = useAlert();
 	const t = getTranslations(locale, {
-		title: { "zh-Hant": "新增邀請碼", "zh-Hans": "新增邀请码", en: "Add invitation codes" },
+		title: { "zh-Hant": "新增邀請碼", en: "Add invitation codes" },
 		description: {
 			"zh-Hant": "為指定票種自動產生一批邀請碼，或匯入自訂的邀請碼。",
-			"zh-Hans": "为指定票种自动生成一批邀请码，或导入自定义的邀请码。",
 			en: "Generate a batch of random codes for a ticket, or import your own codes."
 		},
-		generate: { "zh-Hant": "自動產生", "zh-Hans": "自动生成", en: "Generate" },
-		import: { "zh-Hant": "匯入", "zh-Hans": "导入", en: "Import" },
-		ticketType: { "zh-Hant": "限用票種", "zh-Hans": "限用票种", en: "Ticket type" },
-		ticketHelp: { "zh-Hant": "邀請碼只能用於這個票種。", "zh-Hans": "邀请码只能用于这个票种。", en: "The codes can only be redeemed for this ticket." },
-		pleaseSelectTicket: { "zh-Hant": "請選擇票種", "zh-Hans": "请选择票种", en: "Select a ticket" },
-		noTickets: { "zh-Hant": "此活動尚未建立票種，請先新增票種。", "zh-Hans": "此活动尚未创建票种，请先新增票种。", en: "This event has no tickets yet. Create a ticket first." },
-		name: { "zh-Hant": "群組名稱", "zh-Hans": "分组名称", en: "Group name" },
-		nameHelp: { "zh-Hant": "用來分辨這批邀請碼，例如發放對象。", "zh-Hans": "用来区分这批邀请码，例如发放对象。", en: "Helps you tell batches apart, e.g. who they are for." },
-		namePlaceholder: { "zh-Hant": "例如：VIP Media", "zh-Hans": "例如：VIP Media", en: "e.g. VIP Media" },
-		optional: { "zh-Hant": "選填", "zh-Hans": "选填", en: "Optional" },
-		count: { "zh-Hant": "產生數量", "zh-Hans": "生成数量", en: "Number of codes" },
-		countHelp: { "zh-Hant": "每次最多 {max} 個，會產生 6 碼隨機代碼。", "zh-Hans": "每次最多 {max} 个，会生成 6 位随机代码。", en: "Up to {max} at a time, each a random 6-character code." },
-		uploadFile: { "zh-Hant": "上傳文字檔（.txt / .csv）", "zh-Hans": "上传文本文件（.txt / .csv）", en: "Upload a text file (.txt / .csv)" },
-		codes: { "zh-Hant": "邀請碼", "zh-Hans": "邀请码", en: "Codes" },
-		codesHelp: { "zh-Hant": "每行一個邀請碼，重複的代碼會自動略過。", "zh-Hans": "每行一个邀请码，重复的代码会自动忽略。", en: "One code per line. Duplicates are ignored." },
+		generate: { "zh-Hant": "自動產生", en: "Generate" },
+		import: { "zh-Hant": "匯入", en: "Import" },
+		ticketType: { "zh-Hant": "限用票種", en: "Ticket type" },
+		ticketHelp: { "zh-Hant": "邀請碼只能用於這個票種。", en: "The codes can only be redeemed for this ticket." },
+		pleaseSelectTicket: { "zh-Hant": "請選擇票種", en: "Select a ticket" },
+		noTickets: { "zh-Hant": "此活動尚未建立票種，請先新增票種。", en: "This event has no tickets yet. Create a ticket first." },
+		name: { "zh-Hant": "群組名稱", en: "Group name" },
+		nameHelp: { "zh-Hant": "用來分辨這批邀請碼，例如發放對象。", en: "Helps you tell batches apart, e.g. who they are for." },
+		namePlaceholder: { "zh-Hant": "例如：VIP Media", en: "e.g. VIP Media" },
+		optional: { "zh-Hant": "選填", en: "Optional" },
+		count: { "zh-Hant": "產生數量", en: "Number of codes" },
+		countHelp: { "zh-Hant": "每次最多 {max} 個，會產生 6 碼隨機代碼。", en: "Up to {max} at a time, each a random 6-character code." },
+		uploadFile: { "zh-Hant": "上傳文字檔（.txt / .csv）", en: "Upload a text file (.txt / .csv)" },
+		uploadFileHelp: {
+			"zh-Hant": "CSV 檔只會讀取標題為 code 的欄位（沒有標題時讀取第一欄）。",
+			en: "For CSV files only the column headed “code” is read (or the first column if there is no header)."
+		},
+		codes: { "zh-Hant": "邀請碼", en: "Codes" },
+		codesHelp: { "zh-Hant": "每行一個邀請碼，重複的代碼會自動略過。", en: "One code per line. Duplicates are ignored." },
 		codesPlaceholder: {
 			"zh-Hant": "每行一個邀請碼\n例如：\nVIP2026A\nVIP2026B",
-			"zh-Hans": "每行一个邀请码\n例如：\nVIP2026A\nVIP2026B",
 			en: "One code per line\nExample:\nVIP2026A\nVIP2026B"
 		},
-		codeCount: { "zh-Hant": "共 {count} 個邀請碼", "zh-Hans": "共 {count} 个邀请码", en: "{count} codes" },
-		usageLimit: { "zh-Hant": "每個邀請碼可使用次數", "zh-Hans": "每个邀请码可使用次数", en: "Uses per code" },
-		unlimited: { "zh-Hant": "不限次數", "zh-Hans": "不限次数", en: "Unlimited" },
-		validFrom: { "zh-Hant": "生效時間（UTC+8）", "zh-Hans": "生效时间（UTC+8）", en: "Valid from (UTC+8)" },
-		validUntil: { "zh-Hant": "到期時間（UTC+8）", "zh-Hans": "到期时间（UTC+8）", en: "Valid until (UTC+8)" },
-		cancel: { "zh-Hant": "取消", "zh-Hans": "取消", en: "Cancel" },
-		submitGenerate: { "zh-Hant": "產生邀請碼", "zh-Hans": "生成邀请码", en: "Generate codes" },
-		submitImport: { "zh-Hant": "匯入邀請碼", "zh-Hans": "导入邀请码", en: "Import codes" },
-		errTicket: { "zh-Hant": "請選擇票種。", "zh-Hans": "请选择票种。", en: "Please select a ticket." },
-		errName: { "zh-Hant": "請輸入群組名稱。", "zh-Hans": "请输入分组名称。", en: "Please enter a group name." },
-		errCount: { "zh-Hant": "產生數量須為 1 到 {max} 之間的整數。", "zh-Hans": "生成数量须为 1 到 {max} 之间的整数。", en: "The number of codes must be a whole number between 1 and {max}." },
-		errLimit: { "zh-Hant": "使用次數須為大於 0 的整數。", "zh-Hans": "使用次数须为大于 0 的整数。", en: "Uses per code must be a whole number greater than 0." },
-		errNoCodes: { "zh-Hant": "請輸入至少一個邀請碼。", "zh-Hans": "请输入至少一个邀请码。", en: "Please enter at least one code." },
-		errUntilPast: { "zh-Hant": "到期時間必須是未來時間。", "zh-Hans": "到期时间必须是未来时间。", en: "The expiry time must be in the future." },
+		codeCount: { "zh-Hant": "共 {count} 個邀請碼", en: "{count} codes" },
+		usageLimit: { "zh-Hant": "每個邀請碼可使用次數", en: "Uses per code" },
+		unlimited: { "zh-Hant": "不限次數", en: "Unlimited" },
+		validFrom: { "zh-Hant": "生效時間（UTC+8）", en: "Valid from (UTC+8)" },
+		validUntil: { "zh-Hant": "到期時間（UTC+8）", en: "Valid until (UTC+8)" },
+		cancel: { "zh-Hant": "取消", en: "Cancel" },
+		submitGenerate: { "zh-Hant": "產生邀請碼", en: "Generate codes" },
+		submitImport: { "zh-Hant": "匯入邀請碼", en: "Import codes" },
+		errTicket: { "zh-Hant": "請選擇票種。", en: "Please select a ticket." },
+		errName: { "zh-Hant": "請輸入群組名稱。", en: "Please enter a group name." },
+		errCount: { "zh-Hant": "產生數量須為 1 到 {max} 之間的整數。", en: "The number of codes must be a whole number between 1 and {max}." },
+		errLimit: { "zh-Hant": "使用次數須為大於 0 的整數。", en: "Uses per code must be a whole number greater than 0." },
+		errNoCodes: { "zh-Hant": "請輸入至少一個邀請碼。", en: "Please enter at least one code." },
+		errUntilPast: { "zh-Hant": "到期時間必須是未來時間。", en: "The expiry time must be in the future." },
 		errFromPast: {
 			"zh-Hant": "生效時間必須是未來時間，若要立即生效請留空。",
-			"zh-Hans": "生效时间必须是未来时间，若要立即生效请留空。",
 			en: "The start time must be in the future. Leave it empty to start immediately."
 		},
-		errOrder: { "zh-Hant": "生效時間必須早於到期時間。", "zh-Hans": "生效时间必须早于到期时间。", en: "The start time must be before the expiry time." },
-		createSuccess: { "zh-Hant": "已建立 {count} 個邀請碼", "zh-Hans": "已创建 {count} 个邀请码", en: "Created {count} invitation codes" },
-		createFailed: { "zh-Hant": "建立失敗", "zh-Hans": "创建失败", en: "Failed to create codes" },
-		importSuccess: { "zh-Hant": "已匯入 {count} 個邀請碼", "zh-Hans": "已导入 {count} 个邀请码", en: "Imported {count} invitation codes" },
+		errOrder: { "zh-Hant": "生效時間必須早於到期時間。", en: "The start time must be before the expiry time." },
+		createSuccess: { "zh-Hant": "已建立 {count} 個邀請碼", en: "Created {count} invitation codes" },
+		createFailed: { "zh-Hant": "建立失敗", en: "Failed to create codes" },
+		importSuccess: { "zh-Hant": "已匯入 {count} 個邀請碼", en: "Imported {count} invitation codes" },
 		importPartial: {
 			"zh-Hant": "已匯入 {success} 個，{failed} 個失敗，失敗的代碼已保留在欄位中。",
-			"zh-Hans": "已导入 {success} 个，{failed} 个失败，失败的代码已保留在栏位中。",
 			en: "Imported {success}, {failed} failed. The failed codes were kept in the box."
 		}
 	});
@@ -114,7 +114,12 @@ export function CreateCodesDialog({ tickets, onClose, onCreated }: CreateCodesDi
 		const file = e.target.files?.[0];
 		if (!file) return;
 		const reader = new FileReader();
-		reader.onload = event => setCodesText(typeof event.target?.result === "string" ? event.target.result : "");
+		const isCsv = /\.csv$/i.test(file.name) || file.type === "text/csv";
+		reader.onload = event => {
+			const text = typeof event.target?.result === "string" ? event.target.result : "";
+			// A CSV row has other columns too (group, ticket, links...), so only keep the code column.
+			setCodesText(isCsv ? codesFromCsv(text).join("\n") : text);
+		};
 		reader.readAsText(file);
 		e.target.value = "";
 	}
@@ -150,13 +155,20 @@ export function CreateCodesDialog({ tickets, onClose, onCreated }: CreateCodesDi
 		if (validationError) return;
 
 		const limit = unlimited ? undefined : Number(usageLimit);
-		const from = parseTaipeiInput(validFrom)?.toISOString();
-		const until = parseTaipeiInput(validUntil)?.toISOString();
+		const from = parseTaipeiInput(validFrom);
+		const until = parseTaipeiInput(validUntil);
 
 		setIsSaving(true);
 		try {
 			if (mode === "generate") {
-				const response = await adminInvitationCodesAPI.bulkCreate({ ticketId, name: name.trim(), count: Number(count), usageLimit: limit, validFrom: from, validUntil: until });
+				const response = await adminInvitationCodesAPI.bulkCreate({
+					ticketId,
+					name: name.trim(),
+					count: Number(count),
+					usageLimit: limit,
+					validFrom: from ?? undefined,
+					validUntil: until ?? undefined
+				});
 				if (!response.success) throw new Error(t.createFailed);
 				await onCreated();
 				showAlert(t.createSuccess.replace("{count}", String(response.data?.count ?? count)), "success");
@@ -198,7 +210,7 @@ export function CreateCodesDialog({ tickets, onClose, onCreated }: CreateCodesDi
 
 	return (
 		<Dialog open onOpenChange={open => !open && !isSaving && onClose()}>
-			<DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+			<DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
 				<DialogHeader>
 					<DialogTitle>{t.title}</DialogTitle>
 					<DialogDescription>{t.description}</DialogDescription>
@@ -230,7 +242,10 @@ export function CreateCodesDialog({ tickets, onClose, onCreated }: CreateCodesDi
 							</div>
 							<div className="space-y-2">
 								<Label htmlFor="invite-file">{t.uploadFile}</Label>
-								<Input id="invite-file" type="file" accept=".txt,.csv,text/plain,text/csv" onChange={handleFile} />
+								<Input id="invite-file" type="file" accept=".txt,.csv,text/plain,text/csv" onChange={handleFile} aria-describedby="invite-file-help" />
+								<p id="invite-file-help" className="text-xs text-muted-foreground">
+									{t.uploadFileHelp}
+								</p>
 							</div>
 							<div className="space-y-2">
 								<Label htmlFor="invite-codes">{t.codes} *</Label>

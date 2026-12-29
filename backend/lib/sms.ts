@@ -95,12 +95,14 @@ async function sendViaKot(phoneNumber: string, message: string, span: Span): Pro
 
 	let data: Record<string, unknown> = {};
 	try {
-		data = JSON.parse(body);
+		const parsed: unknown = JSON.parse(body);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
 	} catch {
 		// Response body is not JSON; a 2xx status is treated as success
 	}
 
-	const msgid = String(data.msgid ?? data.id ?? data.messageId ?? "");
+	const rawMsgid = data.msgid ?? data.id ?? data.messageId;
+	const msgid = typeof rawMsgid === "string" || typeof rawMsgid === "number" ? String(rawMsgid) : "";
 	span.setAttribute("sms.msgid", msgid);
 
 	return {
@@ -230,7 +232,6 @@ export async function sendVerificationCode(phoneNumber: string, code: string, lo
 	try {
 		const messages: Record<Locale, string> = {
 			"zh-Hant": `[SITCONTIX] 您的驗證碼是：${code}\n此驗證碼將在 10 分鐘後過期。(${getSMSProvider() === "kot" ? "naf" : "twsms"})`,
-			"zh-Hans": `[SITCONTIX] 您的验证码是：${code}\n此验证码将在 10 分钟后过期。(${getSMSProvider() === "kot" ? "naf" : "twsms"})`,
 			en: `[SITCONTIX] Your verification code is: ${code}\nThis code will expire in 10 minutes. (${getSMSProvider() === "kot" ? "naf" : "twsms"})`
 		};
 

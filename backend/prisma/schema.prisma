@@ -19,8 +19,10 @@ model User {
   email         String
   emailVerified Boolean
   image         String?
-  role          String    @default("viewer") // admin, eventAdmmin, viewer
-  permissions   String?   // JSON array of permissions
+  role          String    @default("viewer") // admin, eventAdmin, viewer, custom
+  permissions   String?   // JSON array of event IDs the user may manage (for roles not scoped to all events)
+  roleId        String?   // custom role, used when role = "custom"
+  customRole    Role?     @relation(fields: [roleId], references: [id], onDelete: Restrict)
   isActive      Boolean   @default(true)
   phoneNumber   String?
   phoneVerified Boolean   @default(false)
@@ -35,6 +37,22 @@ model User {
 
   @@unique([email])
   @@map("user")
+}
+
+// Admin-defined role: a named set of fine-grained permissions (see types/src/permissions.ts)
+model Role {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  permissions String   // JSON array of permission keys, e.g. ["registrations:view","registrations:export"]
+  allEvents   Boolean  @default(false) // false = only the events assigned to each user
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users User[]
+
+  @@unique([name])
+  @@map("role")
 }
 
 model Session {
@@ -104,21 +122,28 @@ model Verification {
 model Event {
   id          String   @id @default(cuid())
   slug        String?  @unique // Custom URL-friendly slug (optional, falls back to last 6 chars of id)
-  name        Json     // Localized: {"en": "Event Name", "zh": "活動名稱"}
-  description Json?    // Localized: {"en": "Description", "zh": "描述"}
-  plainDescription Json? // Localized plain text: {"en": "Plain description", "zh": "純文字描述"}
-  locationText Json?   // Localized: {"en": "Location", "zh": "地點"}
+  name        Json     // Localized: {"en": "Event Name", "zh-Hant": "活動名稱"}
+  description Json?    // Localized: {"en": "Description", "zh-Hant": "描述"}
+  plainDescription Json? // Localized plain text: {"en": "Plain description", "zh-Hant": "純文字描述"}
+  locationText Json?   // Localized: {"en": "Location", "zh-Hant": "地點"}
   mapLink     String?  // URL to map (e.g., Google Maps link)
   startDate   DateTime
   endDate     DateTime
   editDeadline DateTime? // Deadline for users to edit registration form (must be before startDate)
   ogImage     String?
+  favicon     String?  // Icon shown in the browser tab on the event pages; null = site default
   landingPage String?  // JSON content
   googleSheetsUrl String? // Google Sheets URL for data export
+  googleSheetsAutoSync Boolean @default(false) // Keep the sheet in sync with registrations automatically
+  googleSheetsSyncedAt DateTime? // Last successful sync
+  googleSheetsSyncError String? // Error from the last failed sync, cleared on success
+  googleSheetsSyncFingerprint String? // Hash of the data last synced, used to skip unchanged syncs
   isActive    Boolean  @default(true)
   hideEvent   Boolean  @default(false) // Hide from event list
   useOpass    Boolean  @default(true)  // Use OPass for check-in
   opassEventId String? // OPass event ID for generating OPass app link
+  sponsorTitles Json?  // Heading of each sponsor section: {"after_registration": {"zh-Hant": "特別感謝"}, ...}
+  theme       String?  // Key-visual theme id coded in frontend/themes (see EVENT_THEME_IDS); null = default look
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -137,9 +162,9 @@ model Ticket {
   id          String   @id @default(cuid())
   eventId     String
   order       Int      @default(0) // display order of the ticket
-  name        Json     // Localized: {"en": "Ticket Name", "zh": "票券名稱"}
-  description Json?    // Localized: {"en": "Description", "zh": "描述"}
-  plainDescription Json? // Localized plain text: {"en": "Plain description", "zh": "純文字描述"}
+  name        Json     // Localized: {"en": "Ticket Name", "zh-Hant": "票券名稱"}
+  description Json?    // Localized: {"en": "Description", "zh-Hant": "描述"}
+  plainDescription Json? // Localized plain text: {"en": "Plain description", "zh-Hant": "純文字描述"}
   price       Int
   quantity    Int
   soldCount   Int      @default(0)
@@ -168,11 +193,11 @@ model EventFormFields {
   type        String   // text, textarea, select, checkbox, radio
   validater   String?  // regex pattern for validation
   validaterMessage Json? // Localized message shown when the validater pattern does not match: {"en": "...", "zh-Hant": "..."}
-  name        Json     // Localized: {"en": "Field Name", "zh": "欄位名稱"}
-  description Json?    // Localized: {"en": "Description", "zh": "描述"}
+  name        Json     // Localized: {"en": "Field Name", "zh-Hant": "欄位名稱"}
+  description Json?    // Localized: {"en": "Description", "zh-Hant": "描述"}
   placeholder String?
   required    Boolean  @default(false)
-  values      Json?    // Localized options: [{"en": "Option 1", "zh": "選項 1"}, ...]
+  values      Json?    // Localized options: [{"en": "Option 1", "zh-Hant": "選項 1"}, ...]
   filters     Json?    // Display conditions filter: {enabled: true, action: "display", operator: "and", conditions: [...]}
   prompts     Json?    // Autocomplete prompts for text inputs: {"en": ["Prompt 1", "Prompt 2"], "zh-Hant": ["提示 1", "提示 2"], ...}
   enableOther Boolean  @default(false) // Allow "Other" (free-text) option for radio and multi-select checkbox fields
@@ -194,6 +219,11 @@ model Registration {
   status          String   @default("confirmed") // confirmed, cancelled, pending
   referredBy      String?  // registration ID of referrer
   holdExpiresAt   DateTime? // pending registrations hold a seat until this time; null once confirmed
+  checkedIn       Boolean  @default(false) // set by the admin check-in tools; not every event uses check-in
+  checkedInAt     DateTime?
+  // Secret in the check-in QR code and OPass link. Rows from before 20261201 hold SHA-256(id + createdAt),
+  // so registration ids must never be shown to anyone but the registrant and admins.
+  checkInToken    String   @unique @default(dbgenerated("replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')"))
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -209,6 +239,7 @@ model Registration {
   @@index([email, eventId])
   @@index([invitationCodeId])
   @@index([status, holdExpiresAt])
+  @@index([eventId, checkedIn])
   @@map("registration")
 }
 
@@ -380,6 +411,8 @@ model Sponsor {
   description Json?    // Localized Markdown shown in the popup
   logoUrl     String
   logoDarkUrl String?  // Optional logo variant for dark mode
+  logoBgColor String?  // Background behind the logo, "#rrggbb" (default: white)
+  logoDarkBgColor String? // Background behind the logo in dark mode, "#rrggbb" (default: derived from logoBgColor)
   websiteUrl  String?
   placements  String[] // "after_registration", "after_event_info"
   isActive    Boolean  @default(true)

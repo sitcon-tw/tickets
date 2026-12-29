@@ -8,7 +8,9 @@ import SponsorSection from "@/components/sponsors/SponsorSection";
 import { getTranslations } from "@/i18n/helpers";
 import { eventsAPI } from "@/lib/api/endpoints";
 import { getLocalizedText } from "@/lib/utils/localization";
-import { PublicEventListItemSchema, PublicTicketListItemSchema, type PublicSponsor } from "@sitcontix/types";
+import { resolveEventTheme } from "@/themes/registry";
+import { isSameDayUTC8 } from "@/lib/utils/timezone";
+import { PublicTicketListItemSchema, type Event, type PublicSponsor, type SponsorSectionTitles } from "@sitcontix/types";
 import { Calendar, ExternalLink, MapPin, Users } from "lucide-react";
 import { useLocale } from "next-intl";
 import Image from "next/image";
@@ -16,12 +18,12 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useReducer, useState } from "react";
 import { z } from "zod/v4";
 
-type EventListItem = z.infer<typeof PublicEventListItemSchema>;
 type TicketListItem = z.infer<typeof PublicTicketListItemSchema>;
 type EventPageState = {
-	event: EventListItem | null;
+	event: Event | null;
 	tickets: TicketListItem[];
 	sponsors: PublicSponsor[];
+	sponsorTitles: SponsorSectionTitles;
 	registrationCount: number;
 	eventDescription: string;
 	loading: boolean;
@@ -30,9 +32,10 @@ type EventPageState = {
 type EventPageAction =
 	| {
 			type: "loaded";
-			event: EventListItem;
+			event: Event;
 			tickets: TicketListItem[];
 			sponsors: PublicSponsor[];
+			sponsorTitles: SponsorSectionTitles;
 			registrationCount: number;
 			eventDescription: string;
 	  }
@@ -45,6 +48,7 @@ function eventPageReducer(state: EventPageState, action: EventPageAction): Event
 				event: action.event,
 				tickets: action.tickets,
 				sponsors: action.sponsors,
+				sponsorTitles: action.sponsorTitles,
 				registrationCount: action.registrationCount,
 				eventDescription: action.eventDescription,
 				loading: false,
@@ -63,10 +67,11 @@ export default function Main() {
 	const locale = useLocale();
 	const eventSlug = params.event as string;
 
-	const [{ event, tickets, sponsors, registrationCount, eventDescription, loading, error }, dispatchEventPage] = useReducer(eventPageReducer, {
+	const [{ event, tickets, sponsors, sponsorTitles, registrationCount, eventDescription, loading, error }, dispatchEventPage] = useReducer(eventPageReducer, {
 		event: null,
 		tickets: [],
 		sponsors: [],
+		sponsorTitles: {},
 		registrationCount: 0,
 		eventDescription: "",
 		loading: true,
@@ -77,32 +82,26 @@ export default function Main() {
 	const t = getTranslations(locale, {
 		eventNotFound: {
 			"zh-Hant": "找不到活動",
-			"zh-Hans": "找不到活动",
 			en: "Event not found"
 		},
 		failedToLoadEvents: {
 			"zh-Hant": "載入活動失敗 :(",
-			"zh-Hans": "载入活动失败 :(",
 			en: "Failed to load events :("
 		},
 		tryToDebug: {
 			"zh-Hant": "請確認網址正確，或嘗試於稍後重新整理。",
-			"zh-Hans": "请确认网址正确，或尝试于稍后重新刷新。",
 			en: "Please ensure the URL is correct, or try refreshing later."
 		},
 		peopleSignedUp: {
 			"zh-Hant": "人已報名",
-			"zh-Hans": "人已报名",
 			en: "people already signed up"
 		},
 		eventInfo: {
 			"zh-Hant": "活動資訊",
-			"zh-Hans": "活动资讯",
 			en: "Event Information"
 		},
 		ticketInfo: {
 			"zh-Hant": "票券資訊",
-			"zh-Hans": "票券资讯",
 			en: "Ticket Information"
 		}
 	});
@@ -110,53 +109,46 @@ export default function Main() {
 	useEffect(() => {
 		async function fetchEvent() {
 			try {
-				const eventsData = await eventsAPI.getAll();
-
-				if (eventsData?.success && Array.isArray(eventsData.data)) {
-					const foundEvent = eventsData.data.find(e => e.slug === eventSlug || e.id.slice(-6) === eventSlug);
-
-					if (foundEvent) {
-						const eventData = await eventsAPI.getInfo(foundEvent.id);
-						let nextEventDescription = "";
-						if (eventData?.success && eventData.data) {
-							nextEventDescription = getLocalizedText(eventData.data.description, locale);
-						}
-
-						const statsData = await eventsAPI.getStats(foundEvent.id);
-						let nextRegistrationCount = 0;
-						if (statsData?.success && statsData.data) {
-							nextRegistrationCount = statsData.data.confirmedRegistrations;
-						}
-
-						const ticketsData = await eventsAPI.getTickets(foundEvent.id);
-						let nextTickets: TicketListItem[] = [];
-						if (ticketsData.success && Array.isArray(ticketsData.data)) {
-							nextTickets = ticketsData.data;
-						}
-						// Sponsors are decoration: never let a failure here break the event page.
-						let nextSponsors: PublicSponsor[] = [];
-						try {
-							const sponsorsData = await eventsAPI.getSponsors(foundEvent.id);
-							if (sponsorsData.success && Array.isArray(sponsorsData.data)) {
-								nextSponsors = sponsorsData.data;
-							}
-						} catch (err) {
-							console.error("Failed to load sponsors:", err);
-						}
-						dispatchEventPage({
-							type: "loaded",
-							event: foundEvent,
-							tickets: nextTickets,
-							sponsors: nextSponsors,
-							registrationCount: nextRegistrationCount,
-							eventDescription: nextEventDescription
-						});
-					} else {
-						dispatchEventPage({ type: "failed", error: t.eventNotFound });
-					}
-				} else {
-					dispatchEventPage({ type: "failed", error: t.failedToLoadEvents });
+				const foundEvent = await eventsAPI.findBySlug(eventSlug);
+				if (!foundEvent) {
+					dispatchEventPage({ type: "failed", error: t.eventNotFound });
+					return;
 				}
+
+				const nextEventDescription = getLocalizedText(foundEvent.description, locale);
+
+				const statsData = await eventsAPI.getStats(foundEvent.id);
+				let nextRegistrationCount = 0;
+				if (statsData?.success && statsData.data) {
+					nextRegistrationCount = statsData.data.confirmedRegistrations;
+				}
+
+				const ticketsData = await eventsAPI.getTickets(foundEvent.id);
+				let nextTickets: TicketListItem[] = [];
+				if (ticketsData.success && Array.isArray(ticketsData.data)) {
+					nextTickets = ticketsData.data;
+				}
+				// Sponsors are decoration: never let a failure here break the event page.
+				let nextSponsors: PublicSponsor[] = [];
+				let nextSponsorTitles: SponsorSectionTitles = {};
+				try {
+					const sponsorsData = await eventsAPI.getSponsors(foundEvent.id);
+					if (sponsorsData.success && sponsorsData.data) {
+						nextSponsors = sponsorsData.data.sponsors;
+						nextSponsorTitles = sponsorsData.data.sectionTitles;
+					}
+				} catch (err) {
+					console.error("Failed to load sponsors:", err);
+				}
+				dispatchEventPage({
+					type: "loaded",
+					event: foundEvent,
+					tickets: nextTickets,
+					sponsors: nextSponsors,
+					sponsorTitles: nextSponsorTitles,
+					registrationCount: nextRegistrationCount,
+					eventDescription: nextEventDescription
+				});
 			} catch (err) {
 				console.error("Failed to load event:", err);
 				dispatchEventPage({ type: "failed", error: t.failedToLoadEvents });
@@ -199,9 +191,11 @@ export default function Main() {
 	}
 
 	const eventName = getLocalizedText(event.name, locale);
-	const coverImage = imageSrc || event.ogImage || "/assets/default.webp";
+	// The event's own cover wins; otherwise its theme's key visual; otherwise the site default
+	const fallbackCover = resolveEventTheme(event.theme)?.cover || "/assets/default.webp";
+	const coverImage = imageSrc || event.ogImage || fallbackCover;
 	const formatDate = (date: Date) => {
-		return date.toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric" });
+		return date.toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Taipei" });
 	};
 
 	return (
@@ -209,7 +203,7 @@ export default function Main() {
 			<main className="pt-18 max-w-6xl mx-auto">
 				{/* Cover Image */}
 				<div className="relative w-full aspect-video max-h-96 overflow-hidden shadow-lg rounded-b-2xl md:rounded-b-3xl">
-					<Image src={coverImage} alt={eventName} fill sizes="(max-width: 1152px) 100vw, 1152px" className="object-cover" priority onError={() => setImageSrc("/assets/default.webp")} />
+					<Image src={coverImage} alt={eventName} fill sizes="(max-width: 1152px) 100vw, 1152px" className="object-cover" priority onError={() => setImageSrc(fallbackCover)} />
 				</div>
 
 				{/* Main Container with Shadow */}
@@ -225,7 +219,7 @@ export default function Main() {
 										<Calendar size={20} className="shrink-0" />
 										<span className="text-base">
 											{formatDate(event.startDate)}
-											{event.endDate && event.endDate !== event.startDate && ` - ${formatDate(event.endDate)}`}
+											{event.endDate && !isSameDayUTC8(event.startDate, event.endDate) && ` - ${formatDate(event.endDate)}`}
 										</span>
 									</div>
 
@@ -254,7 +248,7 @@ export default function Main() {
 							</div>
 
 							{/* Right: Welcome Box */}
-							<div className="p-8 m-4 mt-0 md:m-0 shadow-lg rounded-b-4xl bg-gray-200 dark:bg-gray-800 h-fit md-mt-8 pt-16 lg:mt-0 lg:pt-8 flex-1">
+							<div className="p-8 m-4 mt-0 md:m-0 shadow-lg rounded-b-4xl bg-gray-200 dark:bg-gray-800 h-fit md:mt-8 pt-16 lg:mt-0 lg:pt-8 flex-1">
 								<Welcome eventId={event.id} eventSlug={eventSlug} />
 							</div>
 						</div>
@@ -264,7 +258,7 @@ export default function Main() {
 							<Tickets eventId={event.id} eventSlug={eventSlug} />
 						</div>
 
-						<SponsorSection sponsors={sponsors} placement="after_registration" className="p-6 md:p-8 border-b border-border" />
+						<SponsorSection sponsors={sponsors} titles={sponsorTitles} placement="after_registration" className="p-6 md:p-8 border-b border-border" />
 
 						{/* Event Information - No border */}
 						{eventDescription && (
@@ -276,7 +270,7 @@ export default function Main() {
 							</div>
 						)}
 
-						<SponsorSection sponsors={sponsors} placement="after_event_info" className="p-6 md:p-8 border-b border-border" />
+						<SponsorSection sponsors={sponsors} titles={sponsorTitles} placement="after_event_info" className="p-6 md:p-8 border-b border-border" />
 
 						{/* Ticket Information - No border, but borders on individual tickets */}
 						{tickets.length > 0 && (

@@ -1,6 +1,7 @@
-import { getServerPublicEvents, getServerReferralRanking, getServerRegistrations } from "@/lib/api/server-endpoints";
+import { getServerEvent, getServerReferralRanking, getServerRegistrations } from "@/lib/api/server-endpoints";
 import { redirect } from "next/navigation";
 import { generateMetadata as generateEventMetadata } from "../layout";
+import { findEventRegistration } from "../registration-utils";
 import ReferralRanking from "./referral-ranking-client";
 
 export function generateMetadata(props: Parameters<typeof generateEventMetadata>[0]) {
@@ -12,13 +13,13 @@ type ReferralRankingRoutePageProps = {
 };
 
 export default async function ReferralRankingRoutePage({ params }: ReferralRankingRoutePageProps) {
-	const [{ locale, event }, events, registrations] = await Promise.all([params, getServerPublicEvents(), getServerRegistrations()]);
-	const foundEvent = events?.find(item => item.slug === event || item.id.slice(-6) === event);
+	const { locale, event } = await params;
+	const [foundEvent, registrations] = await Promise.all([getServerEvent(event), getServerRegistrations()]);
 	if (!foundEvent) {
 		redirect(`/${locale}/`);
 	}
 
-	const eventRegistration = registrations?.find(registration => registration.event?.id === foundEvent.id);
+	const eventRegistration = registrations ? findEventRegistration(registrations, foundEvent.id) : undefined;
 	if (registrations && !eventRegistration) {
 		redirect(`/${locale}/`);
 	}

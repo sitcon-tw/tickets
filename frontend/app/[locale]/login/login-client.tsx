@@ -12,6 +12,7 @@ import { useLocale } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import React, { Suspense, useEffect, useReducer, useRef, useState } from "react";
+import { safeReturnPath } from "./safe-return-path";
 
 const SendButton = ({ onClick, disabled, isLoading, children }: { onClick: () => void; disabled: boolean; isLoading: boolean; children: React.ReactNode }) => {
 	return (
@@ -45,14 +46,6 @@ const SendButton = ({ onClick, disabled, isLoading, children }: { onClick: () =>
 		</div>
 	);
 };
-
-/** Only allow same-origin relative paths so returnUrl can't be used as an open redirect. */
-function safeReturnPath(returnUrl: string | null, locale: string): string {
-	if (returnUrl && returnUrl.startsWith("/") && !returnUrl.startsWith("//") && !returnUrl.startsWith("/\\")) {
-		return returnUrl;
-	}
-	return `/${locale}/`;
-}
 
 const RESEND_COOLDOWN_SECONDS = 60;
 
@@ -114,123 +107,109 @@ function LoginContent() {
 	});
 	const [isPasskeyLoading, setIsPasskeyLoading] = useState(false);
 	const [resendCooldown, setResendCooldown] = useState(0);
+	const turnstileRef = useRef<TurnstileInstance>(null);
 	const resendTurnstileRef = useRef<TurnstileInstance>(null);
 
 	const t = getTranslations(locale, {
 		login: {
 			"zh-Hant": "登入／註冊",
-			"zh-Hans": "登录／注册",
 			en: "Login / Register"
 		},
 		continue: {
 			"zh-Hant": "寄送 Magic Link",
-			"zh-Hans": "发送 Magic Link",
 			en: "Send Magic Link"
 		},
 		sent: {
 			"zh-Hant": "已發送 Magic Link 至 ",
-			"zh-Hans": "已发送 Magic Link 至 ",
 			en: "Magic Link Sent to "
 		},
 		message: {
 			"zh-Hant": "請檢查您的電子郵件收件匣，並點擊連結以登入。若在垃圾郵件請記得回報為非垃圾郵件，以免錯過後續重要信件。",
-			"zh-Hans": "请检查您的电子邮件收件箱，并点击链接以登录。若在垃圾邮件请记得举报为非垃圾邮件，以免错过后续重要信件。",
 			en: "Please check your email inbox and click the link to log in. If you find it in the spam folder, please mark it as not spam to avoid missing important future emails."
 		},
 		error: {
 			"zh-Hant": "錯誤",
-			"zh-Hans": "错误",
 			en: "Error"
 		},
 		invalidEmail: {
 			"zh-Hant": "請輸入有效的電子郵件地址",
-			"zh-Hans": "请输入有效的电子邮件地址",
 			en: "Please enter a valid email address"
 		},
 		rateLimitError: {
 			"zh-Hant": "請求過於頻繁，請稍後再試",
-			"zh-Hans": "请求过于频繁，请稍后再试",
 			en: "Too many requests. Please try again later"
 		},
 		verificationFailed: {
 			"zh-Hant": "驗證失敗，請重新請求登入連結",
-			"zh-Hans": "验证失败，请重新请求登录链接",
 			en: "Verification failed. Please request a new login link"
 		},
 		invalidToken: {
 			"zh-Hant": "無效的連結，請重新請求登入連結",
-			"zh-Hans": "无效的链接，请重新请求登录链接",
 			en: "Invalid link. Please request a new login link"
 		},
 		serverError: {
 			"zh-Hant": "伺服器錯誤，請稍後再試",
-			"zh-Hans": "服务器错误，请稍后再试",
 			en: "Server error. Please try again later"
 		},
 		emailSendError: {
 			"zh-Hant": "無法發送電子郵件，請稍後再試",
-			"zh-Hans": "无法发送电子邮件，请稍后再试",
 			en: "Failed to send email. Please try again later"
 		},
 		tokenExpired: {
 			"zh-Hant": "連結已過期，請重新請求登入連結",
-			"zh-Hans": "链接已过期，请重新请求登录链接",
 			en: "Link has expired. Please request a new login link"
 		},
 		acceptTermsAsLoggedIn: {
 			"zh-Hant": "登入即代表您同意我們的",
-			"zh-Hans": "登录即代表您同意我们的",
 			en: "By logging in, you agree to our "
 		},
 		termsLink: {
 			"zh-Hant": "服務條款與隱私政策",
-			"zh-Hans": "服务条款与隐私政策",
 			en: "Terms of Service and Privacy Policy"
 		},
 		or: {
 			"zh-Hant": "或",
-			"zh-Hans": "或",
 			en: "or"
 		},
 		passkeyLogin: {
 			"zh-Hant": "使用通行金鑰登入",
-			"zh-Hans": "使用通行密钥登录",
 			en: "Sign in with Passkey"
 		},
 		passkeyFailed: {
 			"zh-Hant": "通行金鑰登入失敗，請改用 Magic Link 登入",
-			"zh-Hans": "通行密钥登录失败，请改用 Magic Link 登录",
 			en: "Passkey sign-in failed. Please use a magic link instead"
 		},
 		passkeyUnsupported: {
 			"zh-Hant": "此瀏覽器不支援通行金鑰",
-			"zh-Hans": "此浏览器不支持通行密钥",
 			en: "This browser doesn't support passkeys"
 		},
 		resend: {
 			"zh-Hant": "重新寄送 Magic Link",
-			"zh-Hans": "重新发送 Magic Link",
 			en: "Resend Magic Link"
 		},
 		resendIn: {
 			"zh-Hant": "秒後可重新寄送",
-			"zh-Hans": "秒后可重新发送",
 			en: "s until you can resend"
 		},
 		resent: {
 			"zh-Hant": "已重新寄送 Magic Link",
-			"zh-Hans": "已重新发送 Magic Link",
 			en: "Magic Link resent"
 		},
 		completeVerification: {
 			"zh-Hant": "請完成驗證",
-			"zh-Hans": "请完成验证",
 			en: "Please complete the verification"
 		},
 		editEmail: {
 			"zh-Hant": "修改電子郵件",
-			"zh-Hans": "修改电子邮件",
 			en: "Edit Email"
+		},
+		email: {
+			"zh-Hant": "電子郵件",
+			en: "Email"
+		},
+		sendFailed: {
+			"zh-Hant": "無法寄送登入連結，請稍後再試",
+			en: "Couldn't send the login link. Please try again later"
 		}
 	});
 
@@ -278,7 +257,7 @@ function LoginContent() {
 
 		dispatchLogin({ type: "sendStarted" });
 		try {
-			await authAPI.getMagicLink(email, locale, returnUrl || undefined, turnstileToken);
+			await authAPI.getMagicLink(email, locale, returnUrl ? safeReturnPath(returnUrl, locale) : undefined, turnstileToken);
 			dispatchLogin({ type: "sendSucceeded" });
 			setResendCooldown(RESEND_COOLDOWN_SECONDS);
 			if (isResend) {
@@ -299,13 +278,15 @@ function LoginContent() {
 				} else if (errorMsg.includes("network") || errorMsg.includes("fetch")) {
 					errorMessage = t.serverError;
 				} else {
-					errorMessage = error.message;
+					// Server messages aren't localized; lead with a translated summary and keep the detail for support.
+					errorMessage = error.message ? `${t.sendFailed} (${error.message})` : t.sendFailed;
 				}
 			}
 
 			showAlert(errorMessage, "error");
 			dispatchLogin({ type: "sendFailed" });
-			if (isResend) resendTurnstileRef.current?.reset();
+			// Turnstile tokens are single-use and sendFailed clears it, so the widget must issue a new one or the button stays disabled
+			(isResend ? resendTurnstileRef : turnstileRef).current?.reset();
 		}
 	};
 
@@ -342,11 +323,25 @@ function LoginContent() {
 				<>
 					<h1 className="my-4 text-center text-2xl font-bold">{t.login}</h1>
 					<label htmlFor="email" className="block mb-2 font-bold">
-						Email
+						{t.email}
 					</label>
-					<Input type="email" name="email" id="email" value={email} onChange={e => dispatchLogin({ type: "emailChanged", email: e.target.value })} className="max-w-xs" />
+					<Input
+						type="email"
+						name="email"
+						id="email"
+						value={email}
+						onChange={e => dispatchLogin({ type: "emailChanged", email: e.target.value })}
+						onKeyDown={e => {
+							if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+								e.preventDefault();
+								void login();
+							}
+						}}
+						className="max-w-xs"
+					/>
 					<div className="flex justify-center my-4">
 						<Turnstile
+							ref={turnstileRef}
 							siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "1x00000000000000000000AA"}
 							onSuccess={token => dispatchLogin({ type: "turnstileChanged", token })}
 							onError={() => dispatchLogin({ type: "turnstileChanged", token: null })}

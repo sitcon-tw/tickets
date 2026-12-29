@@ -1,11 +1,13 @@
 "use client";
 
-import { AdminNavLayout } from "@/components/AdminNavLayout";
+import { AdminNavLayout, AdminNavPlaceholder } from "@/components/AdminNavLayout";
 import { getTranslations } from "@/i18n/helpers";
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { adminEventsAPI, authAPI } from "@/lib/api/endpoints";
+import { useHydrated } from "@/lib/hooks/useHydrated";
+import { confirmNavigation } from "@/lib/hooks/useNavigationGuard";
 import { setSelectedEventId, useSelectedEventId } from "@/lib/hooks/useSelectedEventId";
-import type { Event, UserCapabilities } from "@sitcontix/types";
+import type { Event } from "@sitcontix/types";
 import { useLocale } from "next-intl";
 import { usePathname as useRawPathname } from "next/navigation";
 import { memo, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
@@ -29,22 +31,30 @@ function AdminNav() {
 	const isAdminPage = useRawPathname().includes("/admin");
 
 	const [events, setEvents] = useState<Event[]>([]);
-	const [capabilities, setCapabilities] = useState<UserCapabilities | null>(null);
+	const [grantedPermissions, setGrantedPermissions] = useState<string[] | null>(null);
+	const [permissionsFailed, setPermissionsFailed] = useState(false);
 	const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 	const [isLoggingOut, setIsLoggingOut] = useState(false);
 	const isMobile = useSyncExternalStore(subscribeMobile, getMobileSnapshot, getMobileServerSnapshot);
+	// isMobile is only known on the client; rendering before hydration would flash the desktop sidebar on phones.
+	const hydrated = useHydrated();
 	const currentEventId = useSelectedEventId();
 
 	const dataLoadedRef = useRef(false);
 
 	const loadPermissions = useCallback(async () => {
+		setPermissionsFailed(false);
 		try {
 			const response = await authAPI.getPermissions();
 			if (response.success && response.data) {
-				setCapabilities(response.data.capabilities);
+				setGrantedPermissions(response.data.grantedPermissions);
+			} else {
+				console.error("Failed to load permissions:", response.message);
+				setPermissionsFailed(true);
 			}
 		} catch (error) {
 			console.error("Failed to load permissions:", error);
+			setPermissionsFailed(true);
 		}
 	}, []);
 
@@ -99,12 +109,22 @@ function AdminNav() {
 		if (!isMobile) setMobileMenuOpen(false);
 	}, [isMobile]);
 
-	const handleLocaleChange = (newLocale: string) => {
+	// Event, locale and logout changes don't go through a link, so ask pages with unsaved changes first.
+	const handleEventChange = async (eventId: string) => {
+		if (eventId === currentEventId) return;
+		if (!(await confirmNavigation())) return;
+		setSelectedEventId(eventId);
+	};
+
+	const handleLocaleChange = async (newLocale: string) => {
+		if (newLocale === locale) return;
+		if (!(await confirmNavigation())) return;
 		router.replace(pathname, { locale: newLocale });
 	};
 
 	const handleLogout = async () => {
 		if (isLoggingOut) return;
+		if (!(await confirmNavigation())) return;
 		setIsLoggingOut(true);
 		try {
 			await authAPI.signOut();
@@ -118,33 +138,42 @@ function AdminNav() {
 	};
 
 	const t = getTranslations(locale, {
-		systemTitle: { "zh-Hant": "管理員介面", "zh-Hans": "管理员界面", en: "Admin Panel" },
-		currentEvent: { "zh-Hant": "目前活動", "zh-Hans": "当前活动", en: "Current event" },
-		selectEvent: { "zh-Hant": "選擇活動", "zh-Hans": "选择活动", en: "Select event" },
-		noEvents: { "zh-Hant": "尚無活動", "zh-Hans": "暂无活动", en: "No events yet" },
-		statistics: { "zh-Hant": "報名統計", "zh-Hans": "报名统计", en: "Statistics" },
-		events: { "zh-Hant": "活動管理", "zh-Hans": "活动管理", en: "Events" },
-		ticketTypes: { "zh-Hant": "票種管理", "zh-Hans": "票种管理", en: "Ticket Types" },
-		forms: { "zh-Hant": "表單管理", "zh-Hans": "表单管理", en: "Forms" },
-		invitationCodes: { "zh-Hant": "邀請碼管理", "zh-Hans": "邀请码管理", en: "Invitation Codes" },
-		sponsors: { "zh-Hant": "廠商廣告", "zh-Hans": "厂商广告", en: "Sponsors" },
-		registrations: { "zh-Hant": "報名資料", "zh-Hans": "报名资料", en: "Registrations" },
-		webhooks: { "zh-Hant": "Webhook 設定", "zh-Hans": "Webhook 设置", en: "Webhooks" },
-		emailCampaigns: { "zh-Hant": "郵件發送", "zh-Hans": "邮件发送", en: "Email Campaigns" },
-		users: { "zh-Hant": "使用者管理", "zh-Hans": "用户管理", en: "Users" },
-		settings: { "zh-Hant": "網站設定", "zh-Hans": "网站设置", en: "Site Settings" },
-		groupSetup: { "zh-Hant": "活動設定", "zh-Hans": "活动设置", en: "Event setup" },
-		groupAttendees: { "zh-Hant": "參加者", "zh-Hans": "参加者", en: "Attendees" },
-		groupSystem: { "zh-Hant": "系統", "zh-Hans": "系统", en: "System" },
-		logout: { "zh-Hant": "登出", "zh-Hans": "登出", en: "Logout" },
-		backHome: { "zh-Hant": "回到首頁", "zh-Hans": "回到首页", en: "Back to Home" },
-		language: { "zh-Hant": "語言", "zh-Hans": "语言", en: "Language" },
-		openMenu: { "zh-Hant": "開啟選單", "zh-Hans": "打开菜单", en: "Open menu" },
-		closeMenu: { "zh-Hant": "關閉選單", "zh-Hans": "关闭菜单", en: "Close menu" }
+		systemTitle: { "zh-Hant": "管理員介面", en: "Admin Panel" },
+		currentEvent: { "zh-Hant": "目前活動", en: "Current event" },
+		selectEvent: { "zh-Hant": "選擇活動", en: "Select event" },
+		noEvents: { "zh-Hant": "尚無活動", en: "No events yet" },
+		statistics: { "zh-Hant": "報名統計", en: "Statistics" },
+		events: { "zh-Hant": "活動管理", en: "Events" },
+		ticketTypes: { "zh-Hant": "票種管理", en: "Ticket Types" },
+		forms: { "zh-Hant": "表單管理", en: "Forms" },
+		invitationCodes: { "zh-Hant": "邀請碼管理", en: "Invitation Codes" },
+		sponsors: { "zh-Hant": "廠商廣告", en: "Sponsors" },
+		registrations: { "zh-Hant": "報名資料", en: "Registrations" },
+		checkIns: { "zh-Hant": "報到", en: "Check-ins" },
+		webhooks: { "zh-Hant": "Webhook 設定", en: "Webhooks" },
+		emailCampaigns: { "zh-Hant": "郵件發送", en: "Email Campaigns" },
+		users: { "zh-Hant": "使用者管理", en: "Users" },
+		roles: { "zh-Hant": "角色管理", en: "Roles" },
+		settings: { "zh-Hant": "網站設定", en: "Site Settings" },
+		groupSetup: { "zh-Hant": "活動設定", en: "Event setup" },
+		groupAttendees: { "zh-Hant": "參加者", en: "Attendees" },
+		groupSystem: { "zh-Hant": "系統", en: "System" },
+		logout: { "zh-Hant": "登出", en: "Logout" },
+		backHome: { "zh-Hant": "回到首頁", en: "Back to Home" },
+		language: { "zh-Hant": "語言", en: "Language" },
+		openMenu: { "zh-Hant": "開啟選單", en: "Open menu" },
+		closeMenu: { "zh-Hant": "關閉選單", en: "Close menu" },
+		loadingMenu: { "zh-Hant": "正在載入選單…", en: "Loading menu…" },
+		menuLoadFailed: { "zh-Hant": "無法載入選單", en: "Could not load the menu" },
+		retry: { "zh-Hant": "重試", en: "Retry" }
 	});
 
 	if (!isAdminPage) {
 		return null;
+	}
+
+	if (!hydrated) {
+		return <AdminNavPlaceholder />;
 	}
 
 	return (
@@ -154,12 +183,15 @@ function AdminNav() {
 			pathname={pathname}
 			currentEventId={currentEventId}
 			events={events}
-			capabilities={capabilities}
+			grantedPermissions={grantedPermissions}
+			permissionsFailed={permissionsFailed}
 			isMobile={isMobile}
 			mobileMenuOpen={mobileMenuOpen}
 			isLoggingOut={isLoggingOut}
-			onLocaleChange={handleLocaleChange}
+			onEventChange={eventId => void handleEventChange(eventId)}
+			onLocaleChange={newLocale => void handleLocaleChange(newLocale)}
 			onLogout={() => void handleLogout()}
+			onRetryPermissions={() => void loadPermissions()}
 			onMobileMenuOpenChange={setMobileMenuOpen}
 		/>
 	);

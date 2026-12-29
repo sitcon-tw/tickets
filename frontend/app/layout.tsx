@@ -4,11 +4,14 @@ import { Toaster } from "@/components/ui/sonner";
 import { GoogleTagManager } from "@next/third-parties/google";
 
 import type { Metadata } from "next";
+import { getLocale } from "next-intl/server";
 import "./globals.css";
 
 export const metadata: Metadata = {
 	title: "SITCONTIX",
 	description: "趕快來報名 SITCON 的活動吧！",
+	// Set here rather than as app/favicon.ico: Next.js always adds that file to every page, so an event's own favicon could not replace it
+	icons: { icon: "/favicon.ico" },
 	openGraph: {
 		title: "SITCONTIX",
 		description: "趕快來報名 SITCON 的活動吧！",
@@ -22,13 +25,15 @@ export const metadata: Metadata = {
 	}
 };
 
-export default function RootLayout({
+export default async function RootLayout({
 	children
 }: Readonly<{
 	children: React.ReactNode;
 }>) {
+	const locale = await getLocale();
+
 	return (
-		<html lang="en" suppressHydrationWarning className="h-full">
+		<html lang={locale} suppressHydrationWarning className="h-full">
 			<head>
 				<meta charSet="UTF-8" />
 				<meta name="viewport" content="width=device-width, initial-scale=1.0" />

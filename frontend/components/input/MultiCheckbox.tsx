@@ -5,7 +5,6 @@ import MarkdownContent, { InlineMarkdown } from "@/components/MarkdownContent";
 import FieldError from "./FieldError";
 import { styled } from "styled-components";
 import { Input } from "../ui/input";
-import FieldError from "./FieldError";
 
 export type CheckboxOption = string | { value: string; label: string };
 
@@ -98,12 +97,18 @@ const StyledLabel = styled.label`
 		stroke: rgb(55 65 81);
 	}
 
-	&:hover .path {
+	&:not(:has(${HiddenCheckbox}:disabled)):hover .path {
 		stroke: rgb(107 114 128);
 	}
 
-	:is(.dark, .dark *) &:hover .path {
+	:is(.dark, .dark *) &:not(:has(${HiddenCheckbox}:disabled)):hover .path {
 		stroke: rgb(209 213 219);
+	}
+
+	/* Also matches while an ancestor fieldset is disabled */
+	&:has(${HiddenCheckbox}:disabled) {
+		cursor: not-allowed;
+		opacity: 0.5;
 	}
 
 	:is(.dark, .dark *) & ${HiddenCheckbox}:checked ~ svg .path {
@@ -133,7 +138,6 @@ export default function MultiCheckbox({ label, name, options, values = EMPTY_VAL
 	const t = getTranslations(locale, {
 		other: {
 			"zh-Hant": "其他",
-			"zh-Hans": "其他",
 			en: "Other"
 		}
 	});

@@ -14,10 +14,11 @@ import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor,
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { SponsorWithStats } from "@sitcontix/types";
-import { CalendarDays, Download, Handshake, Plus, RefreshCw } from "lucide-react";
+import { CalendarDays, Download, Handshake, Plus, RefreshCw, Type } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { createSponsorsColumns, formatCtr, type SponsorDisplay } from "./columns";
+import { SectionTitlesDialog } from "./SectionTitlesDialog";
 import { SponsorFormDialog } from "./SponsorFormDialog";
 
 function errorMessage(error: unknown) {
@@ -50,7 +51,8 @@ type SponsorsPageAction =
 
 const initialSponsorsPageState: SponsorsPageState = {
 	sponsors: [],
-	isLoading: false,
+	// Never-loaded counts as loading, so the first paint shows the skeleton instead of flashing the empty state.
+	isLoading: true,
 	loadError: null,
 	showModal: false,
 	editingSponsor: null,
@@ -96,6 +98,7 @@ export default function SponsorsPage() {
 	const [state, dispatch] = useReducer(sponsorsPageReducer, initialSponsorsPageState);
 	const { sponsors, isLoading, loadError, showModal, editingSponsor, isSorting } = state;
 	const [isExporting, setIsExporting] = useState(false);
+	const [showTitles, setShowTitles] = useState(false);
 
 	const requestRef = useRef(0);
 	const eventIdRef = useRef(eventId);
@@ -109,66 +112,62 @@ export default function SponsorsPage() {
 	);
 
 	const t = getTranslations(locale, {
-		title: { "zh-Hant": "廠商廣告", "zh-Hans": "厂商广告", en: "Sponsors" },
+		title: { "zh-Hant": "廠商廣告", en: "Sponsors" },
 		description: {
 			"zh-Hant": "管理活動頁面上的廠商 Logo。點擊 Logo 會彈出廠商介紹，並自動統計曝光與點擊。拖曳左側手把（或使用上下箭頭）可調整顯示順序。",
-			"zh-Hans": "管理活动页面上的厂商 Logo。点击 Logo 会弹出厂商介绍，并自动统计曝光与点击。拖曳左侧手柄（或使用上下箭头）可调整显示顺序。",
 			en: "Manage the sponsor logos on the event page. Clicking a logo opens the sponsor's introduction, and impressions and clicks are tracked automatically. Drag the handle (or use the arrows) to change the order."
 		},
-		addSponsor: { "zh-Hant": "新增廠商", "zh-Hans": "新增厂商", en: "Add Sponsor" },
-		exportCsv: { "zh-Hant": "匯出每日數據 (CSV)", "zh-Hans": "导出每日数据 (CSV)", en: "Export daily data (CSV)" },
-		exportFailed: { "zh-Hant": "匯出失敗：", "zh-Hans": "导出失败：", en: "Could not export: " },
-		logo: { "zh-Hant": "Logo", "zh-Hans": "Logo", en: "Logo" },
-		sponsor: { "zh-Hant": "廠商", "zh-Hans": "厂商", en: "Sponsor" },
-		placements: { "zh-Hant": "顯示位置", "zh-Hans": "显示位置", en: "Placement" },
-		slotRegistration: { "zh-Hant": "票券區之後", "zh-Hans": "票券区之后", en: "After tickets" },
-		slotEventInfo: { "zh-Hant": "活動資訊之後", "zh-Hans": "活动资讯之后", en: "After event info" },
-		impressions: { "zh-Hant": "曝光數", "zh-Hans": "曝光数", en: "Impressions" },
-		clicks: { "zh-Hant": "點擊數", "zh-Hans": "点击数", en: "Clicks" },
-		ctr: { "zh-Hant": "點擊率 (CTR)", "zh-Hans": "点击率 (CTR)", en: "CTR" },
-		linkClicks: { "zh-Hant": "官網點擊", "zh-Hans": "官网点击", en: "Website clicks" },
-		date: { "zh-Hant": "日期", "zh-Hans": "日期", en: "Date" },
-		actions: { "zh-Hant": "操作", "zh-Hans": "操作", en: "Actions" },
-		hidden: { "zh-Hant": "已隱藏", "zh-Hans": "已隐藏", en: "Hidden" },
-		edit: { "zh-Hant": "編輯", "zh-Hans": "编辑", en: "Edit" },
-		delete: { "zh-Hant": "刪除", "zh-Hans": "删除", en: "Delete" },
-		moveUp: { "zh-Hant": "上移", "zh-Hans": "上移", en: "Move up" },
-		moveDown: { "zh-Hant": "下移", "zh-Hans": "下移", en: "Move down" },
-		totalImpressions: { "zh-Hant": "總曝光數", "zh-Hans": "总曝光数", en: "Total impressions" },
-		totalClicks: { "zh-Hant": "總點擊數", "zh-Hans": "总点击数", en: "Total clicks" },
-		noEventTitle: { "zh-Hant": "請先選擇活動", "zh-Hans": "请先选择活动", en: "Select an event first" },
+		addSponsor: { "zh-Hant": "新增廠商", en: "Add Sponsor" },
+		sectionTitles: { "zh-Hant": "區塊標題", en: "Section titles" },
+		exportCsv: { "zh-Hant": "匯出每日數據 (CSV)", en: "Export daily data (CSV)" },
+		exportFailed: { "zh-Hant": "匯出失敗：", en: "Could not export: " },
+		logo: { "zh-Hant": "Logo", en: "Logo" },
+		sponsor: { "zh-Hant": "廠商", en: "Sponsor" },
+		placements: { "zh-Hant": "顯示位置", en: "Placement" },
+		slotRegistration: { "zh-Hant": "票券區之後", en: "After tickets" },
+		slotEventInfo: { "zh-Hant": "活動資訊之後", en: "After event info" },
+		impressions: { "zh-Hant": "曝光數", en: "Impressions" },
+		clicks: { "zh-Hant": "點擊數", en: "Clicks" },
+		ctr: { "zh-Hant": "點擊率 (CTR)", en: "CTR" },
+		linkClicks: { "zh-Hant": "官網點擊", en: "Website clicks" },
+		date: { "zh-Hant": "日期", en: "Date" },
+		actions: { "zh-Hant": "操作", en: "Actions" },
+		hidden: { "zh-Hant": "已隱藏", en: "Hidden" },
+		edit: { "zh-Hant": "編輯", en: "Edit" },
+		delete: { "zh-Hant": "刪除", en: "Delete" },
+		moveUp: { "zh-Hant": "上移", en: "Move up" },
+		moveDown: { "zh-Hant": "下移", en: "Move down" },
+		totalImpressions: { "zh-Hant": "總曝光數", en: "Total impressions" },
+		totalClicks: { "zh-Hant": "總點擊數", en: "Total clicks" },
+		noEventTitle: { "zh-Hant": "請先選擇活動", en: "Select an event first" },
 		noEventDescription: {
 			"zh-Hant": "從左側選單選擇一個活動後，即可管理它的廠商 Logo。",
-			"zh-Hans": "从左侧菜单选择一个活动后，即可管理它的厂商 Logo。",
 			en: "Pick an event from the sidebar to manage its sponsor logos."
 		},
-		emptyTitle: { "zh-Hant": "還沒有任何廠商", "zh-Hans": "还没有任何厂商", en: "No sponsors yet" },
+		emptyTitle: { "zh-Hant": "還沒有任何廠商", en: "No sponsors yet" },
 		emptyDescription: {
 			"zh-Hant": "新增第一個廠商，它的 Logo 會顯示在活動頁面上。",
-			"zh-Hans": "新增第一个厂商，它的 Logo 会显示在活动页面上。",
 			en: "Add your first sponsor and its logo will appear on the event page."
 		},
-		loadFailedTitle: { "zh-Hant": "無法載入廠商", "zh-Hans": "无法加载厂商", en: "Could not load sponsors" },
-		retry: { "zh-Hant": "重試", "zh-Hans": "重试", en: "Retry" },
-		deleteTitle: { "zh-Hant": "刪除廠商", "zh-Hans": "删除厂商", en: "Delete sponsor" },
+		loadFailedTitle: { "zh-Hant": "無法載入廠商", en: "Could not load sponsors" },
+		retry: { "zh-Hant": "重試", en: "Retry" },
+		deleteTitle: { "zh-Hant": "刪除廠商", en: "Delete sponsor" },
 		deleteConfirm: {
 			"zh-Hant": "確定要刪除「{name}」嗎？此廠商的曝光與點擊數據也會一併刪除，且無法復原。若只是暫時不想顯示，請改用編輯中的「隱藏」。",
-			"zh-Hans": "确定要删除「{name}」吗？此厂商的曝光与点击数据也会一并删除，且无法复原。若只是暂时不想显示，请改用编辑中的「隐藏」。",
 			en: 'Delete "{name}"? Its impression and click data will be deleted too and this cannot be undone. To hide it temporarily, untick "Show on the event page" in its settings instead.'
 		},
-		deleted: { "zh-Hant": "廠商已刪除", "zh-Hans": "厂商已删除", en: "Sponsor deleted" },
-		deleteFailed: { "zh-Hant": "刪除失敗：", "zh-Hans": "删除失败：", en: "Could not delete: " },
-		orderSaved: { "zh-Hant": "廠商順序已更新", "zh-Hans": "厂商顺序已更新", en: "Sponsor order updated" },
-		reorderFailed: { "zh-Hant": "更新順序失敗，已還原：", "zh-Hans": "更新顺序失败，已还原：", en: "Could not save the new order, changes were reverted: " },
+		deleted: { "zh-Hant": "廠商已刪除", en: "Sponsor deleted" },
+		deleteFailed: { "zh-Hant": "刪除失敗：", en: "Could not delete: " },
+		orderSaved: { "zh-Hant": "廠商順序已更新", en: "Sponsor order updated" },
+		reorderFailed: { "zh-Hant": "更新順序失敗，已還原：", en: "Could not save the new order, changes were reverted: " },
 		dragInstructions: {
 			"zh-Hant": "按空白鍵或 Enter 拿起廠商，使用上下方向鍵移動，再按空白鍵放下，或按 Esc 取消。",
-			"zh-Hans": "按空格键或 Enter 拿起厂商，使用上下方向键移动，再按空格键放下，或按 Esc 取消。",
 			en: "Press space or enter to pick up a sponsor, use the up and down arrow keys to move it, then press space to drop it or escape to cancel."
 		},
-		announcePickedUp: { "zh-Hant": "已拿起「{name}」。", "zh-Hans": "已拿起「{name}」。", en: 'Picked up "{name}".' },
-		announceMoved: { "zh-Hant": "「{name}」移動到「{over}」的位置。", "zh-Hans": "「{name}」移动到「{over}」的位置。", en: '"{name}" moved to the position of "{over}".' },
-		announceDropped: { "zh-Hant": "「{name}」已放下。", "zh-Hans": "「{name}」已放下。", en: '"{name}" dropped.' },
-		announceCancelled: { "zh-Hant": "已取消移動「{name}」。", "zh-Hans": "已取消移动「{name}」。", en: 'Moving "{name}" cancelled.' }
+		announcePickedUp: { "zh-Hant": "已拿起「{name}」。", en: 'Picked up "{name}".' },
+		announceMoved: { "zh-Hant": "「{name}」移動到「{over}」的位置。", en: '"{name}" moved to the position of "{over}".' },
+		announceDropped: { "zh-Hant": "「{name}」已放下。", en: '"{name}" dropped.' },
+		announceCancelled: { "zh-Hant": "已取消移動「{name}」。", en: 'Moving "{name}" cancelled.' }
 	});
 
 	useEffect(() => {
@@ -402,6 +401,13 @@ export default function SponsorsPage() {
 		</Button>
 	);
 
+	const titlesButton = (
+		<Button variant="outline" onClick={() => setShowTitles(true)} disabled={!eventId}>
+			<Type className="size-4" />
+			{t.sectionTitles}
+		</Button>
+	);
+
 	let content: ReactNode;
 	if (!eventId) {
 		content = <EmptyState icon={CalendarDays} title={t.noEventTitle} description={t.noEventDescription} />;
@@ -460,6 +466,7 @@ export default function SponsorsPage() {
 				description={t.description}
 				actions={
 					<>
+						{titlesButton}
 						{exportButton}
 						{addButton}
 					</>
@@ -467,6 +474,8 @@ export default function SponsorsPage() {
 			/>
 
 			{content}
+
+			<SectionTitlesDialog open={showTitles} eventId={eventId} onOpenChange={setShowTitles} />
 
 			<SponsorFormDialog open={showModal} sponsor={editingSponsor} eventId={eventId} onOpenChange={value => dispatch({ type: "setModalOpen", value })} onSaved={refreshSponsors} />
 		</main>

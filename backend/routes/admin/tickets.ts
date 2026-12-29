@@ -1,12 +1,12 @@
 import prisma from "#config/database";
 import type { Prisma } from "#prisma/generated/prisma/client";
 import { tracer } from "#lib/tracing";
-import { requireEventAccess, requireEventAccessViaEventBody, requireEventAccessViaTicketId } from "#middleware/auth";
+import { requireEventAccess, requireEventAccessViaEventBody, requireEventAccessViaTicketId, requirePermission } from "#middleware/auth";
 import { adminTicketSchemas, ticketSchemas } from "#schemas";
 import { logger } from "#utils/logger";
 import { conflictResponse, notFoundResponse, serverErrorResponse, successResponse, validationErrorResponse } from "#utils/response";
 import { SpanStatusCode } from "@opentelemetry/api";
-import { LocalizedTextSchema } from "@sitcontix/types";
+import { LocalizedTextSchema, RegistrationStatusSchema } from "@sitcontix/types";
 import type { FastifyPluginAsync } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 
@@ -16,7 +16,7 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 	fastify.withTypeProvider<ZodTypeProvider>().post(
 		"/tickets",
 		{
-			preHandler: requireEventAccessViaEventBody,
+			preHandler: requireEventAccessViaEventBody("tickets:create"),
 			schema: ticketSchemas.createTicket
 		},
 		async (request, reply) => {
@@ -139,7 +139,7 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/tickets/:id",
 		{
-			preHandler: requireEventAccessViaTicketId,
+			preHandler: requireEventAccessViaTicketId("tickets:view"),
 			schema: ticketSchemas.getTicket
 		},
 		async (request, reply) => {
@@ -219,7 +219,7 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 	fastify.withTypeProvider<ZodTypeProvider>().put(
 		"/tickets/:id",
 		{
-			preHandler: requireEventAccessViaTicketId,
+			preHandler: requireEventAccessViaTicketId("tickets:update"),
 			schema: ticketSchemas.updateTicket
 		},
 		async (request, reply) => {
@@ -361,7 +361,7 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 	fastify.withTypeProvider<ZodTypeProvider>().delete(
 		"/tickets/:id",
 		{
-			preHandler: requireEventAccessViaTicketId,
+			preHandler: requireEventAccessViaTicketId("tickets:delete"),
 			schema: ticketSchemas.deleteTicket
 		},
 		async (request, reply) => {
@@ -432,7 +432,7 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/tickets",
 		{
-			preHandler: requireEventAccess,
+			preHandler: requireEventAccess("tickets:view"),
 			schema: ticketSchemas.listTickets
 		},
 		async (request, reply) => {
@@ -519,7 +519,7 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/tickets/:id/analytics",
 		{
-			preHandler: requireEventAccessViaTicketId,
+			preHandler: requireEventAccessViaTicketId("tickets:view"),
 			schema: adminTicketSchemas.getTicketAnalytics
 		},
 		async (request, reply) => {
@@ -557,14 +557,15 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 						where: { ticketId: id },
 						_count: { id: true }
 					}),
+					// Columns are camelCase in Postgres, so they must be quoted; the table is mapped to "registration"
 					prisma.$queryRaw<{ date: Date; count: bigint; confirmed_count: bigint }[]>`
 						SELECT
-							DATE(createdAt) as date,
-							COUNT(*) as count,
-							SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) as confirmed_count
-						FROM Registration
-						WHERE ticketId = ${id}
-						GROUP BY DATE(createdAt)
+							DATE("createdAt") AS date,
+							COUNT(*) AS count,
+							SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed_count
+						FROM "registration"
+						WHERE "ticketId" = ${id}
+						GROUP BY DATE("createdAt")
 						ORDER BY date DESC
 						LIMIT 30
 					`
@@ -583,8 +584,13 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 					totalSold,
 					totalRevenue,
 					availableQuantity,
-					salesByStatus: Object.fromEntries(salesByStatus.map(item => [item.status, item._count.id])),
-					dailySales: dailySales.map(day => ({ date: day.date, count: Number(day.count), confirmed_count: Number(day.confirmed_count) }))
+					salesByStatus: Object.fromEntries(
+						salesByStatus.flatMap(item => {
+							const status = RegistrationStatusSchema.safeParse(item.status);
+							return status.success ? [[status.data, item._count.id] as const] : [];
+						})
+					),
+					dailySales: dailySales.map(day => ({ date: day.date, count: Number(day.count), confirmedCount: Number(day.confirmed_count) }))
 				};
 
 				span.setStatus({ code: SpanStatusCode.OK });
@@ -609,6 +615,7 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 	fastify.withTypeProvider<ZodTypeProvider>().put(
 		"/tickets/reorder",
 		{
+			preHandler: requirePermission("tickets:update"),
 			schema: adminTicketSchemas.reorderTickets
 		},
 		async (request, reply) => {
@@ -664,7 +671,7 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 				span.setAttribute("tickets.eventId", eventIds[0]);
 
 				request.query = { ...(request.query || {}), eventId: eventIds[0] };
-				await requireEventAccess(request, reply);
+				await requireEventAccess("tickets:update")(request, reply);
 				if (reply.sent) return;
 
 				// Validate no duplicate orders

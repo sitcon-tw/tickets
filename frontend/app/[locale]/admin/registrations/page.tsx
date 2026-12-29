@@ -2,31 +2,31 @@
 
 import { AdminToolbar, AdminToolbarSpacer } from "@/components/admin/AdminToolbar";
 import { EmptyState } from "@/components/admin/EmptyState";
+import { PageSkeleton } from "@/components/admin/PageSkeleton";
 import { SearchInput } from "@/components/admin/SearchInput";
 import AdminHeader from "@/components/AdminHeader";
 import { DataTable } from "@/components/data-table/data-table";
-import QRScanner from "@/components/QRScanner";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { adminEventFormFieldsAPI, adminRegistrationsAPI } from "@/lib/api/endpoints";
+import { useHydrated } from "@/lib/hooks/useHydrated";
 import { useSelectedEventId } from "@/lib/hooks/useSelectedEventId";
-import generateHash from "@/lib/utils/hash";
 import { getLocalizedText } from "@/lib/utils/localization";
 import { toText } from "@/lib/utils/text";
 import { formatDateTime } from "@/lib/utils/timezone";
 import { cn } from "@/lib/utils";
-import type { EventFormField } from "@sitcontix/types";
+import type { AdminRegistration, EventFormField } from "@sitcontix/types";
 import type { RowSelectionState } from "@tanstack/react-table";
-import { CircleAlert, Download, FileSpreadsheet, QrCode, RotateCw, UserX, X } from "lucide-react";
+import { CircleAlert, Download, FileSpreadsheet, RotateCw, UserX, X } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRegistrationsColumns, type RegistrationDisplay } from "./columns";
 import { GoogleSheetsExportDialog } from "./GoogleSheetsExportDialog";
 import { RegistrationDetailDialog, type RegistrationChanges } from "./RegistrationDetailDialog";
 import { registrationsTranslations, type RegistrationsT } from "./translations";
-import { buildRegistrationsCsv, downloadBlob, errorMessage, getReferrer, timestampForFilename, type AdminRegistration } from "./utils";
+import { buildRegistrationsCsv, downloadBlob, errorMessage, getReferrer, timestampForFilename } from "./utils";
 
 type StatusFilter = "all" | "confirmed" | "pending" | "cancelled";
 
@@ -59,11 +59,27 @@ function StatsCards({ stats, statusFilter, onSelect, t }: { stats: Record<Status
 	);
 }
 
+const PAGE_SIZE = 500;
+const MAX_PAGES = 200;
+
+/** Every registration of the event, fetched page by page so large events are not cut off. */
+async function fetchAllRegistrations(eventId: string): Promise<{ ok: true; registrations: AdminRegistration[] } | { ok: false; message: string }> {
+	const all: AdminRegistration[] = [];
+	for (let page = 1; page <= MAX_PAGES; page++) {
+		const response = await adminRegistrationsAPI.getAll({ page, limit: PAGE_SIZE, eventId });
+		if (!response.success) return { ok: false, message: response.message };
+		all.push(...response.data);
+		if (!(response.pagination ? response.pagination.hasNext : response.data.length === PAGE_SIZE)) break;
+	}
+	// New registrations can shift rows between pages while they are fetched, so drop duplicates.
+	return { ok: true, registrations: Array.from(new Map(all.map(registration => [registration.id, registration])).values()) };
+}
+
 function useRegistrationsPage() {
 	const locale = useLocale();
 	const { showAlert } = useAlert();
 	const currentEventId = useSelectedEventId();
-	const t = useMemo(() => getTranslations(locale, registrationsTranslations) as RegistrationsT, [locale]);
+	const t = useMemo(() => getTranslations(locale, registrationsTranslations), [locale]);
 
 	const [registrations, setRegistrations] = useState<AdminRegistration[]>([]);
 	const [ticketHashes, setTicketHashes] = useState<Record<string, string>>({});
@@ -75,7 +91,6 @@ function useRegistrationsPage() {
 	const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 	const [detailId, setDetailId] = useState<string | null>(null);
 	const [showSheets, setShowSheets] = useState(false);
-	const [showQRScanner, setShowQRScanner] = useState(false);
 	const [isExporting, setIsExporting] = useState(false);
 	const requestIdRef = useRef(0);
 
@@ -102,18 +117,17 @@ function useRegistrationsPage() {
 		setIsLoading(true);
 		setLoadError(null);
 		try {
-			const response = await adminRegistrationsAPI.getAll({ limit: 9999, eventId: currentEventId });
+			const result = await fetchAllRegistrations(currentEventId);
 			if (requestId !== requestIdRef.current) return;
-			if (!response.success) {
-				const message = response.message || "Unknown error";
+			if (!result.ok) {
+				const message = result.message || t.unknownError;
 				setLoadError(message);
 				showAlert(message, "error");
 				return;
 			}
 
-			const loaded = response.data || [];
-			const hashes = await Promise.all(loaded.map(async r => [r.id, await generateHash(r.id, r.createdAt)] as const));
-			if (requestId !== requestIdRef.current) return;
+			const loaded = result.registrations;
+			const hashes = loaded.map(r => [r.id, r.checkInToken ?? ""] as const);
 
 			const loadedIds = new Set(loaded.map(r => r.id));
 			setRegistrations(loaded);
@@ -122,13 +136,13 @@ function useRegistrationsPage() {
 		} catch (error) {
 			if (requestId !== requestIdRef.current) return;
 			console.error("Failed to load registrations:", error);
-			const message = errorMessage(error, "Unknown error");
+			const message = errorMessage(error, t.unknownError);
 			setLoadError(message);
 			showAlert(message, "error");
 		} finally {
 			if (requestId === requestIdRef.current) setIsLoading(false);
 		}
-	}, [currentEventId, showAlert]);
+	}, [currentEventId, showAlert, t]);
 
 	useEffect(() => {
 		if (!currentEventId) {
@@ -221,10 +235,8 @@ function useRegistrationsPage() {
 		}
 		setIsExporting(true);
 		try {
-			const query = new URLSearchParams({ format: "csv", eventId: currentEventId });
-			const response = await fetch(`/api/admin/registrations/export?${query.toString()}`, { credentials: "include" });
-			if (!response.ok) throw new Error(`HTTP ${response.status}`);
-			downloadBlob(await response.blob(), `registrations_${timestampForFilename()}.csv`);
+			const csv = await adminRegistrationsAPI.exportCsv({ eventId: currentEventId });
+			downloadBlob(csv, `registrations_${timestampForFilename()}.csv`);
 			showAlert(t.exportCsvSuccess, "success");
 		} catch (error) {
 			console.error("Failed to export registrations:", error);
@@ -292,22 +304,6 @@ function useRegistrationsPage() {
 		}
 	}
 
-	const handleQRScan = useCallback(
-		(scanned: string) => {
-			const token = scanned.trim();
-			const match = token ? Object.entries(ticketHashes).find(([, hash]) => token === hash || token.includes(hash)) : undefined;
-			if (match) {
-				showAlert(t.registrationFound, "success");
-				setDetailId(match[0]);
-			} else {
-				showAlert(t.registrationNotFound, "error");
-			}
-		},
-		[ticketHashes, showAlert, t]
-	);
-
-	const closeQRScanner = useCallback(() => setShowQRScanner(false), []);
-
 	return {
 		t,
 		locale,
@@ -329,9 +325,6 @@ function useRegistrationsPage() {
 		setDetailId,
 		showSheets,
 		setShowSheets,
-		showQRScanner,
-		setShowQRScanner,
-		closeQRScanner,
 		isExporting,
 		loadRegistrations,
 		changeSearch,
@@ -340,13 +333,13 @@ function useRegistrationsPage() {
 		exportCsv,
 		exportSelected,
 		saveRegistration,
-		deleteRegistration,
-		handleQRScan
+		deleteRegistration
 	};
 }
 
 export default function RegistrationsPage() {
 	const page = useRegistrationsPage();
+	const hydrated = useHydrated();
 	const { t, locale, currentEventId, registrations, isLoading, loadError, searchTerm, statusFilter, rowSelection, selectedRegistrations } = page;
 
 	const hasFilters = searchTerm.trim() !== "" || statusFilter !== "all";
@@ -354,10 +347,6 @@ export default function RegistrationsPage() {
 
 	const headerActions = currentEventId ? (
 		<>
-			<Button variant="primary" size="sm" onClick={() => page.setShowQRScanner(true)}>
-				<QrCode className="size-4" />
-				{t.scanQR}
-			</Button>
 			<Button variant="outline" size="sm" onClick={page.exportCsv} isLoading={page.isExporting}>
 				{!page.isExporting && <Download className="size-4" />}
 				{t.exportCsv}
@@ -388,7 +377,9 @@ export default function RegistrationsPage() {
 		<main>
 			<AdminHeader title={t.title} description={t.description} actions={headerActions} />
 
-			{!currentEventId ? (
+			{!hydrated ? (
+				<PageSkeleton />
+			) : !currentEventId ? (
 				<EmptyState title={t.noEventTitle} description={t.noEventDescription} />
 			) : showLoadError ? (
 				<EmptyState
@@ -444,6 +435,7 @@ export default function RegistrationsPage() {
 					<DataTable
 						columns={page.columns}
 						data={page.displayData}
+						resetPageKey={`${statusFilter}|${searchTerm}`}
 						isLoading={isLoading && registrations.length === 0}
 						getRowId={row => row.id}
 						rowSelection={rowSelection}
@@ -465,7 +457,6 @@ export default function RegistrationsPage() {
 				onDelete={page.deleteRegistration}
 			/>
 			<GoogleSheetsExportDialog open={page.showSheets} eventId={currentEventId} t={t} onClose={() => page.setShowSheets(false)} />
-			<QRScanner isOpen={page.showQRScanner} onClose={page.closeQRScanner} onScan={page.handleQRScan} title={t.scanQRTitle} />
 		</main>
 	);
 }

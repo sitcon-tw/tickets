@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { getTranslations } from "@/i18n/helpers";
 import { useRouter } from "@/i18n/navigation";
-import { eventsAPI, registrationsAPI } from "@/lib/api/endpoints";
+import { authAPI, eventsAPI, registrationsAPI } from "@/lib/api/endpoints";
 import { getLocalizedText } from "@/lib/utils/localization";
 import { nowInUTC8, toUTC8 } from "@/lib/utils/timezone";
 import { Calendar, X } from "lucide-react";
@@ -55,35 +55,38 @@ export default function TodayEventNotification() {
 	const t = getTranslations(locale, {
 		title: {
 			"zh-Hant": "您今天有活動！",
-			"zh-Hans": "您今天有活动！",
 			en: "You have an event today!"
 		},
 		message: {
 			"zh-Hant": "點擊按鈕前往報到",
-			"zh-Hans": "点击按钮前往报到",
 			en: "Click the button below to check in"
 		},
 		checkIn: {
 			"zh-Hant": "前往報到",
-			"zh-Hans": "前往报到",
 			en: "Check In"
 		},
 		dontShowAgain: {
 			"zh-Hant": "不再顯示",
-			"zh-Hans": "不再显示",
 			en: "Don't show again"
 		},
 		close: {
 			"zh-Hant": "關閉",
-			"zh-Hans": "关闭",
 			en: "Close"
 		}
 	});
 
 	useEffect(() => {
+		let cancelled = false;
+
 		const load = async () => {
 			try {
-				const [registrationsRes, eventsRes] = await Promise.all([registrationsAPI.getAll(), eventsAPI.getAll()]);
+				// Mounted for every visitor: only signed-in users have registrations, and this background check must never
+				// send anyone to the login page.
+				const session = await authAPI.getSession({ skipAuthRedirect: true });
+				if (cancelled || !session?.user) return;
+
+				const [registrationsRes, eventsRes] = await Promise.all([registrationsAPI.getAll({ skipAuthRedirect: true }), eventsAPI.getAll()]);
+				if (cancelled) return;
 
 				const publicEventsById = new Map(eventsRes.data.map(event => [event.id, event]));
 				const found: TodayEvent[] = [];
@@ -108,11 +111,14 @@ export default function TodayEventNotification() {
 					setVisible(true);
 				}
 			} catch {
-				// Silently fail — user may not be logged in
+				// Silently fail — the session may have expired in the meantime
 			}
 		};
 
 		void load();
+		return () => {
+			cancelled = true;
+		};
 	}, [locale]);
 
 	function hideForever(slug: string) {

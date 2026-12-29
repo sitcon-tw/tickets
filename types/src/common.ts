@@ -18,9 +18,10 @@ export const SortOrderSchema = z.enum(["asc", "desc"]);
 export type SortOrder = z.infer<typeof SortOrderSchema>;
 
 /**
- * User roles in the system
+ * User roles in the system.
+ * "custom" means the user's permissions come from the custom role referenced by `roleId`.
  */
-export const UserRoleSchema = z.enum(["admin", "viewer", "eventAdmin"]);
+export const UserRoleSchema = z.enum(["admin", "viewer", "eventAdmin", "custom"]);
 export type UserRole = z.infer<typeof UserRoleSchema>;
 
 /**
@@ -42,7 +43,7 @@ export const FormFieldTypeSchema = z.enum(["text", "textarea", "select", "checkb
 export type FormFieldType = z.infer<typeof FormFieldTypeSchema>;
 
 /**
- * Supported locales for SMS
+ * Supported locales
  */
-export const LocaleSchema = z.enum(["zh-Hant", "zh-Hans", "en"]);
+export const LocaleSchema = z.enum(["zh-Hant", "en"]);
 export type Locale = z.infer<typeof LocaleSchema>;

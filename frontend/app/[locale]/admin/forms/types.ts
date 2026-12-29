@@ -1,10 +1,9 @@
 import { fromDateTimeLocalString, toDateTimeLocalString } from "@/lib/utils/timezone";
-import { stripInlineMarkdown, type EventFormField, type FieldFilter, type FormFieldOption, type FormFieldType, type LocalizedText } from "@sitcontix/types";
+import { stripInlineMarkdown, type EventFormField, type FieldFilter, type FilterCondition, type FormFieldType, type LocalizedText } from "@sitcontix/types";
 
 export const LANGS = [
 	{ key: "en", short: "EN", label: "English" },
-	{ key: "zh-Hant", short: "繁", label: "繁體中文" },
-	{ key: "zh-Hans", short: "简", label: "简体中文" }
+	{ key: "zh-Hant", short: "繁", label: "繁體中文" }
 ] as const;
 export type LangKey = (typeof LANGS)[number]["key"];
 
@@ -14,12 +13,8 @@ export function typeHasOptions(type: FormFieldType) {
 	return type === "select" || type === "radio" || type === "checkbox";
 }
 
-export type FilterConditionState = {
-	type: "ticket" | "field" | "time";
-	ticketId?: string;
-	fieldId?: string;
-	operator?: "equals" | "filled" | "notFilled";
-	value?: string;
+/** A filter condition being edited: the time bounds are `datetime-local` input values. */
+export type FilterConditionState = Omit<FilterCondition, "startTime" | "endTime"> & {
 	startTime?: string;
 	endTime?: string;
 };
@@ -32,19 +27,16 @@ export type QuestionOption = {
 	id: string;
 	en: string;
 	"zh-Hant": string;
-	"zh-Hans": string;
 };
 
 export type Question = {
 	id: string;
 	labelEn: string;
 	labelZhHant: string;
-	labelZhHans: string;
 	type: FormFieldType;
 	required: boolean;
 	descriptionEn: string;
 	descriptionZhHant: string;
-	descriptionZhHans: string;
 	placeholder: string;
 	validater: string;
 	/** Message shown to attendees when their answer does not match `validater`, per language (blank = default message). */
@@ -64,55 +56,26 @@ export function isTempId(id: string) {
 }
 
 export function newOption(partial: Partial<QuestionOption> = {}): QuestionOption {
-	return { id: crypto.randomUUID(), en: "", "zh-Hant": "", "zh-Hans": "", ...partial };
-}
-
-function toQuestionOption(opt: FormFieldOption): QuestionOption {
-	if (typeof opt === "string") return newOption({ en: opt });
-	if ("label" in opt && typeof opt.label === "object") {
-		const label = opt.label;
-		return newOption({ en: label["en"] || (typeof opt.value === "string" ? opt.value : "") || "", "zh-Hant": label["zh-Hant"] || "", "zh-Hans": label["zh-Hans"] || "" });
-	}
-	const record = opt as LocalizedText;
-	return newOption({ en: record["en"] || "", "zh-Hant": record["zh-Hant"] || "", "zh-Hans": record["zh-Hans"] || "" });
-}
-
-function parseMaybeJson<T>(raw: unknown): T | undefined {
-	if (typeof raw !== "string") return undefined;
-	try {
-		return JSON.parse(raw) as T;
-	} catch {
-		return undefined;
-	}
+	return { id: crypto.randomUUID(), en: "", "zh-Hant": "", ...partial };
 }
 
 function parseOptions(field: EventFormField): QuestionOption[] {
-	const raw: unknown = field.options || field.values;
-	const list = Array.isArray(raw) ? raw : parseMaybeJson<FormFieldOption[]>(raw);
-	return Array.isArray(list) ? (list as FormFieldOption[]).map(toQuestionOption) : [];
+	return (field.options || field.values || []).map(option => newOption({ en: option["en"] || "", "zh-Hant": option["zh-Hant"] || "" }));
 }
 
-function parsePrompts(field: EventFormField): Record<string, string[]> {
-	const raw: unknown = field.prompts;
-	const value = typeof raw === "string" ? parseMaybeJson<Record<string, string[]>>(raw) : raw;
-	if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, string[]>;
-	return {};
-}
-
-function toLocalInput(value: Date | string | undefined): string | undefined {
-	if (!value) return undefined;
-	const date = value instanceof Date ? value : new Date(value);
-	return Number.isNaN(date.getTime()) ? undefined : toDateTimeLocalString(date);
+function toLocalInput(value: Date | null | undefined): string | undefined {
+	if (!value || Number.isNaN(value.getTime())) return undefined;
+	return toDateTimeLocalString(value);
 }
 
 function toLangRecord(value: LocalizedText | null | undefined): Record<LangKey, string> {
-	return { en: value?.["en"] || "", "zh-Hant": value?.["zh-Hant"] || "", "zh-Hans": value?.["zh-Hans"] || "" };
+	return { en: value?.["en"] || "", "zh-Hant": value?.["zh-Hant"] || "" };
 }
 
 /** Converts an API form field into editable state. */
 export function fieldToQuestion(field: EventFormField, id: string = field.id): Question {
-	const name: LocalizedText = typeof field.name === "object" && field.name !== null ? field.name : { en: String(field.name ?? "") };
-	const description: LocalizedText = field.description && typeof field.description === "object" ? field.description : {};
+	const name = field.name;
+	const description: LocalizedText = field.description ?? {};
 	const fallbackName = name["en"] || Object.values(name).find(Boolean) || "";
 
 	const filters: FieldFilterState | undefined = field.filters
@@ -132,17 +95,15 @@ export function fieldToQuestion(field: EventFormField, id: string = field.id): Q
 		id,
 		labelEn: fallbackName,
 		labelZhHant: name["zh-Hant"] || "",
-		labelZhHans: name["zh-Hans"] || "",
 		type: field.type,
 		required: field.required || false,
 		descriptionEn: description["en"] || "",
 		descriptionZhHant: description["zh-Hant"] || "",
-		descriptionZhHans: description["zh-Hans"] || "",
 		placeholder: field.placeholder || "",
 		validater: field.validater || "",
 		validaterMessage: toLangRecord(field.validaterMessage),
 		options: parseOptions(field),
-		prompts: parsePrompts(field),
+		prompts: field.prompts ?? {},
 		filters,
 		enableOther: field.enableOther || false
 	};
@@ -153,7 +114,7 @@ export function copyFieldsToQuestions(fields: EventFormField[]): Question[] {
 	const sorted = [...fields].sort((a, b) => a.order - b.order);
 	const idMap = new Map(sorted.map(field => [field.id, newTempId()]));
 	return sorted.map(field => {
-		const question = fieldToQuestion(field, idMap.get(field.id)!);
+		const question = fieldToQuestion(field, idMap.get(field.id) ?? newTempId());
 		if (question.filters) {
 			question.filters = {
 				...question.filters,
@@ -168,7 +129,7 @@ export function copyFieldsToQuestions(fields: EventFormField[]): Question[] {
 	});
 }
 
-export function createBlankQuestion(existing: Question[], defaults: { en: string; zhHant: string; zhHans: string }): Question {
+export function createBlankQuestion(existing: Question[], defaults: { en: string; zhHant: string }): Question {
 	const names = new Set(existing.map(q => q.labelEn.trim().toLowerCase()));
 	let n = existing.length + 1;
 	while (names.has(`${defaults.en} ${n}`.toLowerCase())) n++;
@@ -176,12 +137,10 @@ export function createBlankQuestion(existing: Question[], defaults: { en: string
 		id: newTempId(),
 		labelEn: `${defaults.en} ${n}`,
 		labelZhHant: `${defaults.zhHant} ${n}`,
-		labelZhHans: `${defaults.zhHans} ${n}`,
 		type: "text",
 		required: false,
 		descriptionEn: "",
 		descriptionZhHant: "",
-		descriptionZhHans: "",
 		placeholder: "",
 		validater: "",
 		validaterMessage: toLangRecord(null),
@@ -191,7 +150,7 @@ export function createBlankQuestion(existing: Question[], defaults: { en: string
 	};
 }
 
-export function duplicateQuestion(source: Question, existing: Question[], suffix: { en: string; zhHant: string; zhHans: string }): Question {
+export function duplicateQuestion(source: Question, existing: Question[], suffix: { en: string; zhHant: string }): Question {
 	const names = new Set(existing.map(q => q.labelEn.trim().toLowerCase()));
 	let en = `${source.labelEn} ${suffix.en}`;
 	let n = 2;
@@ -201,14 +160,13 @@ export function duplicateQuestion(source: Question, existing: Question[], suffix
 		id: newTempId(),
 		labelEn: en,
 		labelZhHant: source.labelZhHant ? `${source.labelZhHant} ${suffix.zhHant}` : "",
-		labelZhHans: source.labelZhHans ? `${source.labelZhHans} ${suffix.zhHans}` : "",
 		options: source.options.map(option => ({ ...option, id: crypto.randomUUID() }))
 	};
 }
 
 /** Plain-text title for editor lists, selects and dialogs (inline Markdown is stripped). */
 export function getQuestionTitle(q: Question, locale: string, fallback = ""): string {
-	return stripInlineMarkdown((locale === "zh-Hant" && q.labelZhHant) || (locale === "zh-Hans" && q.labelZhHans) || q.labelEn || q.labelZhHant || q.labelZhHans || fallback) || fallback;
+	return stripInlineMarkdown((locale === "zh-Hant" && q.labelZhHant) || q.labelEn || q.labelZhHant || fallback) || fallback;
 }
 
 export function serializeFilters(filters: FieldFilterState | undefined): FieldFilter | undefined {
@@ -229,8 +187,8 @@ export function buildFieldData(q: Question) {
 	const validaterMessage: LocalizedText = hasValidater && q.validater.trim() ? { ...q.validaterMessage } : {};
 	return {
 		type: q.type,
-		name: { en: q.labelEn, "zh-Hant": q.labelZhHant, "zh-Hans": q.labelZhHans },
-		description: { en: q.descriptionEn, "zh-Hant": q.descriptionZhHant, "zh-Hans": q.descriptionZhHans },
+		name: { en: q.labelEn, "zh-Hant": q.labelZhHant },
+		description: { en: q.descriptionEn, "zh-Hant": q.descriptionZhHant },
 		placeholder: q.placeholder,
 		required: q.required,
 		validater: hasValidater ? q.validater : "",

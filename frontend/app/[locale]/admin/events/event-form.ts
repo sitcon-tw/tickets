@@ -1,33 +1,32 @@
 import { toDateTimeLocalString } from "@/lib/utils/timezone";
-import type { Event } from "@sitcontix/types";
+import { isEventThemeId, type Event, type EventThemeId } from "@sitcontix/types";
 
-export type EventTab = "info" | "en" | "zh-Hant" | "zh-Hans";
-export type EventLanguage = "en" | "zh-Hant" | "zh-Hans";
+export type EventTab = "info" | "en" | "zh-Hant";
+export type EventLanguage = "en" | "zh-Hant";
 
 export type EventFormTextField =
 	| "nameEn"
 	| "nameZhHant"
-	| "nameZhHans"
 	| "descEn"
 	| "descZhHant"
-	| "descZhHans"
 	| "plainDescEn"
 	| "plainDescZhHant"
-	| "plainDescZhHans"
 	| "locationTextEn"
 	| "locationTextZhHant"
-	| "locationTextZhHans"
 	| "eventStartTime"
 	| "eventEndTime"
 	| "editDeadline"
 	| "mapLink"
 	| "slug"
 	| "ogImage"
+	| "favicon"
 	| "opassEventId";
 
 export type EventFormState = Record<EventFormTextField, string> & {
 	hideEvent: boolean;
 	useOpass: boolean;
+	/** "" = default look */
+	theme: EventThemeId | "";
 };
 
 export type EventFormErrors = Partial<Record<EventFormTextField, string>>;
@@ -55,31 +54,30 @@ export type EventsPageAction =
 	| { type: "setActiveTab"; value: EventTab }
 	| { type: "setFormText"; field: EventFormTextField; value: string }
 	| { type: "setFormBoolean"; field: "hideEvent" | "useOpass"; value: boolean }
+	| { type: "setFormTheme"; value: EventThemeId | "" }
 	| { type: "submitRejected"; tab: EventTab | null }
 	| { type: "setSubmitError"; value: string | null };
 
 export const initialEventFormState: EventFormState = {
 	nameEn: "",
 	nameZhHant: "",
-	nameZhHans: "",
 	descEn: "",
 	descZhHant: "",
-	descZhHans: "",
 	plainDescEn: "",
 	plainDescZhHant: "",
-	plainDescZhHans: "",
 	locationTextEn: "",
 	locationTextZhHant: "",
-	locationTextZhHans: "",
 	eventStartTime: "",
 	eventEndTime: "",
 	editDeadline: "",
 	mapLink: "",
 	slug: "",
 	ogImage: "",
+	favicon: "",
 	opassEventId: "",
 	hideEvent: false,
-	useOpass: true
+	useOpass: true,
+	theme: ""
 };
 
 export const initialEventsPageState: EventsPageState = {
@@ -105,25 +103,24 @@ export function formStateFromEvent(event: Event | null): EventFormState {
 	return {
 		nameEn: name.en || "",
 		nameZhHant: name["zh-Hant"] || "",
-		nameZhHans: name["zh-Hans"] || "",
 		descEn: desc.en || "",
 		descZhHant: desc["zh-Hant"] || "",
-		descZhHans: desc["zh-Hans"] || "",
 		plainDescEn: plainDesc.en || "",
 		plainDescZhHant: plainDesc["zh-Hant"] || "",
-		plainDescZhHans: plainDesc["zh-Hans"] || "",
 		locationTextEn: locText.en || "",
 		locationTextZhHant: locText["zh-Hant"] || "",
-		locationTextZhHans: locText["zh-Hans"] || "",
 		mapLink: event.mapLink || "",
 		slug: event.slug || "",
 		eventStartTime: event.startDate ? toDateTimeLocalString(event.startDate) : "",
 		eventEndTime: event.endDate ? toDateTimeLocalString(event.endDate) : "",
 		editDeadline: event.editDeadline ? toDateTimeLocalString(event.editDeadline) : "",
 		ogImage: event.ogImage || "",
+		favicon: event.favicon || "",
 		hideEvent: event.hideEvent || false,
 		useOpass: event.useOpass ?? true,
-		opassEventId: event.opassEventId || ""
+		opassEventId: event.opassEventId || "",
+		// A theme removed from code shows as the default; saving then clears it
+		theme: isEventThemeId(event.theme) ? event.theme : ""
 	};
 }
 
@@ -145,6 +142,8 @@ export function eventsPageReducer(state: EventsPageState, action: EventsPageActi
 			return { ...state, form: { ...state.form, [action.field]: action.value } };
 		case "setFormBoolean":
 			return { ...state, form: { ...state.form, [action.field]: action.value } };
+		case "setFormTheme":
+			return { ...state, form: { ...state.form, theme: action.value } };
 		case "submitRejected":
 			return { ...state, submitAttempted: true, submitError: null, activeTab: action.tab ?? state.activeTab };
 		case "setSubmitError":
@@ -166,16 +165,13 @@ export const fieldTab: Record<EventFormTextField, EventTab> = {
 	descZhHant: "zh-Hant",
 	plainDescZhHant: "zh-Hant",
 	locationTextZhHant: "zh-Hant",
-	nameZhHans: "zh-Hans",
-	descZhHans: "zh-Hans",
-	plainDescZhHans: "zh-Hans",
-	locationTextZhHans: "zh-Hans",
 	eventStartTime: "info",
 	eventEndTime: "info",
 	editDeadline: "info",
 	mapLink: "info",
 	slug: "info",
 	ogImage: "info",
+	favicon: "info",
 	opassEventId: "info"
 };
 
@@ -207,6 +203,7 @@ export function validateEventForm(form: EventFormState, messages: ValidationMess
 	if (slug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) errors.slug = messages.slugInvalid;
 
 	if (form.ogImage.trim() && !isHttpUrl(form.ogImage.trim())) errors.ogImage = messages.urlInvalid;
+	if (form.favicon.trim() && !isHttpUrl(form.favicon.trim())) errors.favicon = messages.urlInvalid;
 	if (form.mapLink.trim() && !isHttpUrl(form.mapLink.trim())) errors.mapLink = messages.urlInvalid;
 
 	if (!form.eventStartTime) errors.eventStartTime = messages.startRequired;
@@ -219,7 +216,7 @@ export function validateEventForm(form: EventFormState, messages: ValidationMess
 }
 
 /** Order used to pick the first tab that contains an error. */
-export const tabOrder: EventTab[] = ["info", "en", "zh-Hant", "zh-Hans"];
+export const tabOrder: EventTab[] = ["info", "en", "zh-Hant"];
 
 export function tabsWithErrors(errors: EventFormErrors): Set<EventTab> {
 	return new Set((Object.keys(errors) as EventFormTextField[]).map(field => fieldTab[field]));

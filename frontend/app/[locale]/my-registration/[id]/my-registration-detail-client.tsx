@@ -20,18 +20,15 @@ import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { Link, useRouter } from "@/i18n/navigation";
 import { registrationsAPI, ticketsAPI } from "@/lib/api/endpoints";
-import { focusFormField, getFormErrorMessages, getFormErrorsFromApiError, normalizeTicketFormFields } from "@/lib/utils/formFields";
+import { focusFormField, getFormErrorMessages, getFormErrorsFromApiError, normalizeTicketFormFields, toFormData } from "@/lib/utils/formFields";
 import { getLocalizedText, getOptionValue } from "@/lib/utils/localization";
 import { formatDateTime } from "@/lib/utils/timezone";
+import type { FormDataType } from "@/lib/types/data";
 import { getVisibleFieldIds, Registration, TicketFormField, validateFormData } from "@sitcontix/types";
 import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, ExternalLink, MapPin, Pencil, Save, Ticket, X, XCircle } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useParams, useSearchParams } from "next/navigation";
 import React, { Suspense, useCallback, useEffect, useReducer, useState } from "react";
-
-type FormDataType = {
-	[key: string]: string | boolean | string[];
-};
 
 type RegistrationDetailState = {
 	loading: boolean;
@@ -75,7 +72,7 @@ function registrationDetailReducer(state: RegistrationDetailState, action: Regis
 		case "editStarted":
 			return { ...state, isEditing: true };
 		case "editCancelled":
-			return { ...state, isEditing: false, formData: (state.registration?.formData as FormDataType) || {} };
+			return { ...state, isEditing: false, formData: toFormData(state.registration?.formData) };
 		case "saveStarted":
 			return { ...state, isSaving: true };
 		case "saveFinished":
@@ -86,7 +83,7 @@ function registrationDetailReducer(state: RegistrationDetailState, action: Regis
 						...state,
 						isEditing: false,
 						registration: { ...state.registration, formData: action.formData },
-						formData: action.formData as FormDataType
+						formData: toFormData(action.formData)
 					}
 				: state;
 		case "cancelStarted":
@@ -105,198 +102,169 @@ function registrationDetailReducer(state: RegistrationDetailState, action: Regis
 	}
 }
 
-function formatDate(date: Date | null | undefined) {
-	if (!date) return "N/A";
+function formatDate(date: Date | null | undefined, notAvailable: string) {
+	if (!date) return notAvailable;
 	return formatDateTime(date);
 }
 
 const registrationDetailTranslations = {
 	myRegistration: {
 		"zh-Hant": "我的報名",
-		"zh-Hans": "我的报名",
 		en: "My Registration"
 	},
 	loading: {
 		"zh-Hant": "載入中...",
-		"zh-Hans": "载入中...",
 		en: "Loading..."
 	},
 	loadFailed: {
 		"zh-Hant": "載入失敗：",
-		"zh-Hans": "载入失败：",
 		en: "Failed to load: "
 	},
 	backToSuccessPage: {
 		"zh-Hant": "返回報名成功頁面",
-		"zh-Hans": "返回报名成功页面",
 		en: "Back to Registration Success Page"
 	},
 	goToSuccessPage: {
 		"zh-Hant": "前往報名成功頁面",
-		"zh-Hans": "前往报名成功页面",
 		en: "Go to Registration Success Page"
 	},
 	backToRegistrations: {
 		"zh-Hant": "返回我的報名列表",
-		"zh-Hans": "返回我的报名列表",
 		en: "Back to My Registrations"
 	},
 	eventInfo: {
 		"zh-Hant": "活動資訊",
-		"zh-Hans": "活动资讯",
 		en: "Event Information"
 	},
 	eventName: {
 		"zh-Hant": "活動名稱",
-		"zh-Hans": "活动名称",
 		en: "Event Name"
 	},
 	eventLocation: {
 		"zh-Hant": "活動地點",
-		"zh-Hans": "活动地点",
 		en: "Event Location"
 	},
 	eventTime: {
 		"zh-Hant": "活動時間",
-		"zh-Hans": "活动时间",
 		en: "Event Time"
 	},
 	ticketInfo: {
 		"zh-Hant": "票券資訊",
-		"zh-Hans": "票券资讯",
 		en: "Ticket Information"
 	},
 	ticketType: {
 		"zh-Hant": "票種",
-		"zh-Hans": "票种",
 		en: "Ticket Type"
 	},
 	ticketPrice: {
 		"zh-Hant": "價格",
-		"zh-Hans": "价格",
 		en: "Price"
 	},
 	registrationStatus: {
 		"zh-Hant": "報名狀態",
-		"zh-Hans": "报名状态",
 		en: "Registration Status"
 	},
 	statusConfirmed: {
 		"zh-Hant": "已確認",
-		"zh-Hans": "已确认",
 		en: "Confirmed"
 	},
 	statusCancelled: {
 		"zh-Hant": "已取消",
-		"zh-Hans": "已取消",
 		en: "Cancelled"
 	},
 	statusPending: {
 		"zh-Hant": "待處理",
-		"zh-Hans": "待处理",
 		en: "Pending"
 	},
 	registrationInfo: {
 		"zh-Hant": "報名資料",
-		"zh-Hans": "报名资料",
 		en: "Registration Information"
 	},
 	edit: {
 		"zh-Hant": "編輯",
-		"zh-Hans": "编辑",
 		en: "Edit"
 	},
 	cancel: {
 		"zh-Hant": "取消",
-		"zh-Hans": "取消",
 		en: "Cancel"
 	},
 	save: {
 		"zh-Hant": "儲存",
-		"zh-Hans": "保存",
 		en: "Save"
 	},
 	saving: {
 		"zh-Hant": "儲存中...",
-		"zh-Hans": "保存中...",
 		en: "Saving..."
 	},
 	saveSuccess: {
 		"zh-Hant": "儲存成功！",
-		"zh-Hans": "保存成功！",
 		en: "Saved successfully!"
 	},
 	saveFailed: {
 		"zh-Hant": "儲存失敗：",
-		"zh-Hans": "保存失败：",
 		en: "Failed to save: "
 	},
 	cannotEdit: {
 		"zh-Hant": "此報名無法編輯",
-		"zh-Hans": "此报名无法编辑",
 		en: "This registration cannot be edited"
 	},
-	yes: { "zh-Hant": "是", "zh-Hans": "是", en: "Yes" },
-	no: { "zh-Hant": "否", "zh-Hans": "否", en: "No" },
+	yes: { "zh-Hant": "是", en: "Yes" },
+	no: { "zh-Hant": "否", en: "No" },
 	checkFields: {
 		"zh-Hant": "請檢查標示的欄位後再儲存",
-		"zh-Hans": "请检查标示的栏位后再保存",
 		en: "Please check the highlighted fields and save again"
 	},
 	pleaseSelect: {
 		"zh-Hant": "請選擇...",
-		"zh-Hans": "请选择...",
 		en: "Please select..."
 	},
 	notFound: {
 		"zh-Hant": "找不到報名記錄",
-		"zh-Hans": "找不到报名记录",
 		en: "Registration not found"
 	},
 	registeredAt: {
 		"zh-Hant": "報名時間",
-		"zh-Hans": "报名时间",
 		en: "Registered At"
 	},
 	free: {
 		"zh-Hant": "免費",
-		"zh-Hans": "免费",
 		en: "Free"
 	},
 	cancelRegistration: {
 		"zh-Hant": "取消報名",
-		"zh-Hans": "取消报名",
 		en: "Cancel Registration"
 	},
 	cancelCancelRegistration: {
 		"zh-Hant": "算了",
-		"zh-Hans": "算了",
 		en: "Never mind"
 	},
 	cancelConfirm: {
 		"zh-Hant": "確定要取消此報名嗎？您將無法再次編輯或恢復此報名。",
-		"zh-Hans": "确定要取消此报名吗？您将无法再次编辑或恢复此报名。",
 		en: "Are you sure you want to cancel this registration? You will not be able to edit or recover this registration again."
 	},
 	cancelling: {
 		"zh-Hant": "取消中...",
-		"zh-Hans": "取消中...",
 		en: "Cancelling..."
 	},
 	cancelSuccess: {
 		"zh-Hant": "報名已成功取消",
-		"zh-Hans": "报名已成功取消",
 		en: "Registration cancelled successfully"
 	},
 	cancelFailed: {
 		"zh-Hant": "取消失敗：",
-		"zh-Hans": "取消失败：",
 		en: "Failed to cancel: "
 	},
 	cannotCancel: {
 		"zh-Hant": "此報名無法取消",
-		"zh-Hans": "此报名无法取消",
 		en: "This registration cannot be cancelled"
+	},
+	notAvailable: {
+		"zh-Hant": "未提供",
+		en: "N/A"
+	},
+	unknownError: {
+		"zh-Hant": "未知的錯誤",
+		en: "Unknown error"
 	}
 };
 
@@ -315,6 +283,7 @@ function RegistrationTicket({ registration, locale, t }: { registration: Registr
 		registration.status === "confirmed" ? t.statusConfirmed : registration.status === "cancelled" ? t.statusCancelled : registration.status === "pending" ? t.statusPending : registration.status;
 	const locationText = getLocalizedText(registration.event?.locationText, locale);
 	const isCancelled = registration.status === "cancelled";
+	const price = registration.ticket?.price ? new Intl.NumberFormat(locale, { style: "currency", currency: "TWD", maximumFractionDigits: 0 }).format(registration.ticket.price) : t.free;
 
 	return (
 		<div className={`ticket ticket-static w-full ${isCancelled ? "opacity-70 grayscale" : ""}`}>
@@ -325,7 +294,7 @@ function RegistrationTicket({ registration, locale, t }: { registration: Registr
 							<Ticket size={14} />
 							{getLocalizedText(registration.ticket?.name || {}, locale)}
 						</span>
-						<span className="text-gray-600 dark:text-gray-300">{registration.ticket?.price ? `${registration.ticket.price}` : t.free}</span>
+						<span className="text-gray-600 dark:text-gray-300">{price}</span>
 					</div>
 					<h1 className="text-2xl font-bold leading-tight md:text-3xl">{getLocalizedText(registration.event?.name || {}, locale)}</h1>
 					<div className="max-w-32 border-t-2 border-dashed border-gray-400" />
@@ -333,9 +302,9 @@ function RegistrationTicket({ registration, locale, t }: { registration: Registr
 						<div className="flex items-start gap-3">
 							<CalendarDays size={18} className="mt-0.5 shrink-0" />
 							<span>
-								{formatDate(registration.event?.startDate)}
+								{formatDate(registration.event?.startDate, t.notAvailable)}
 								<span className="mx-1.5 text-gray-500">→</span>
-								{formatDate(registration.event?.endDate)}
+								{formatDate(registration.event?.endDate, t.notAvailable)}
 							</span>
 						</div>
 						{locationText && (
@@ -353,7 +322,7 @@ function RegistrationTicket({ registration, locale, t }: { registration: Registr
 						)}
 					</div>
 					<p className="pt-1 text-xs text-gray-500 dark:text-gray-400">
-						{t.registeredAt} · {formatDate(registration.createdAt)}
+						{t.registeredAt} · {formatDate(registration.createdAt, t.notAvailable)}
 					</p>
 				</div>
 				<div className="ticket-stub">
@@ -520,7 +489,7 @@ function MyRegistrationPageContent() {
 				showAlert(t.saveSuccess, "success");
 				dispatchRegistrationDetail({ type: "saveSucceeded", formData: result.data.formData });
 			} else {
-				throw new Error(result.message || "Failed to update registration");
+				throw new Error(result.message || t.unknownError);
 			}
 		} catch (error) {
 			console.error("Save error:", error);
@@ -532,7 +501,7 @@ function MyRegistrationPageContent() {
 				const firstServerError = formFields.find(field => serverMessages[field.id])?.id;
 				if (firstServerError) focusFormField(firstServerError);
 			} else {
-				showAlert(t.saveFailed + (error instanceof Error ? error.message : "Unknown error"), "error");
+				showAlert(t.saveFailed + (error instanceof Error && error.message ? error.message : t.unknownError), "error");
 			}
 		} finally {
 			dispatchRegistrationDetail({ type: "saveFinished" });
@@ -558,11 +527,11 @@ function MyRegistrationPageContent() {
 				showAlert(t.cancelSuccess, "success");
 				dispatchRegistrationDetail({ type: "cancelSucceeded" });
 			} else {
-				throw new Error(result.message || "Failed to cancel registration");
+				throw new Error(result.message || t.unknownError);
 			}
 		} catch (error) {
 			console.error("Cancel error:", error);
-			showAlert(t.cancelFailed + (error instanceof Error ? error.message : "Unknown error"), "error");
+			showAlert(t.cancelFailed + (error instanceof Error && error.message ? error.message : t.unknownError), "error");
 		} finally {
 			dispatchRegistrationDetail({ type: "cancelFinished" });
 		}
@@ -595,16 +564,19 @@ function MyRegistrationPageContent() {
 					type: "loaded",
 					registration: regData,
 					formFields: processedFields,
-					formData: regData.formData as FormDataType
+					formData: toFormData(regData.formData)
 				});
 			} catch (error) {
 				console.error("Failed to load registration:", error);
-				dispatchRegistrationDetail({ type: "loadFailed", error: error instanceof Error ? error.message : "Unknown error" });
+				dispatchRegistrationDetail({ type: "loadFailed", error: error instanceof Error && error.message ? error.message : t.unknownError });
 			}
 		}
 
 		void loadRegistration();
-	}, [registrationId, router, t.notFound]);
+	}, [registrationId, router, t.notFound, t.unknownError]);
+
+	// Only known once the registration has loaded; until then there is no event to go back to
+	const successPagePath = registration ? `/${registration.event?.slug || registration.eventId.slice(-6)}/success` : null;
 
 	return (
 		<>
@@ -616,16 +588,20 @@ function MyRegistrationPageContent() {
 								<ChevronLeft />
 								<p>{t.backToRegistrations}</p>
 							</Button>
-							<Button variant="secondary" onClick={() => router.push(registration?.event?.slug ? `/${registration?.event?.slug}/success` : `/${registration?.eventId.slice(-6)}/success`)}>
-								<p>{t.goToSuccessPage}</p>
-								<ChevronRight />
-							</Button>
+							{successPagePath && (
+								<Button variant="secondary" onClick={() => router.push(successPagePath)}>
+									<p>{t.goToSuccessPage}</p>
+									<ChevronRight />
+								</Button>
+							)}
 						</div>
 					) : (
-						<Button variant="secondary" onClick={() => router.push(registration?.event?.slug ? `/${registration?.event?.slug}/success` : `/${registration?.eventId.slice(-6)}/success`)}>
-							<ChevronLeft />
-							<p>{t.backToSuccessPage}</p>
-						</Button>
+						successPagePath && (
+							<Button variant="secondary" onClick={() => router.push(successPagePath)}>
+								<ChevronLeft />
+								<p>{t.backToSuccessPage}</p>
+							</Button>
+						)
 					)}
 					<p className="mb-3 mt-6 text-sm font-medium uppercase tracking-widest text-(--text-secondary)">{t.myRegistration}</p>
 					{loading && (
@@ -636,11 +612,13 @@ function MyRegistrationPageContent() {
 					)}
 					{error && (
 						<div className="text-center p-8">
-							<p className="text-red-500">
+							<p className="text-destructive">
 								{t.loadFailed}
 								{error}
 							</p>
-							<Link href="/">{t.backToRegistrations}</Link>
+							<Link href="/my-registration" className="mt-4 inline-block underline">
+								{t.backToRegistrations}
+							</Link>
 						</div>
 					)}
 					{!loading && !error && registration && (
