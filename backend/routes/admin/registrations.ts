@@ -10,6 +10,7 @@ import { adminRegistrationSchemas, registrationSchemas } from "#schemas";
 import { extractSpreadsheetId, getServiceAccountEmail, resetSheetsSyncBackoff, spreadsheetUrl, syncRegistrationsToSheet } from "#utils/google-sheets";
 import { buildRegistrationExportTable, type ExportTable } from "#utils/registration-export";
 import { parseJsonObject } from "#utils/json";
+import { holdsSeat, lockRegistrationStatus } from "#utils/registration-hold";
 import { createPagination, notFoundResponse, serverErrorResponse, successPaginatedResponse, successResponse, validationErrorResponse } from "#utils/response";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { LocalizedTextSchema, RegistrationStatusSchema, type AdminRegistration, type GoogleSheetsSettings } from "@sitcontix/types";
@@ -335,37 +336,59 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 				span.addEvent("database.query.update");
 
 				/** @type {Registration} */
-				const registration = await prisma.registration.update({
-					where: { id },
-					data: {
-						...dataToUpdate,
-						updatedAt: new Date()
-					},
-					include: {
-						user: {
-							select: {
-								id: true,
-								name: true,
-								email: true
-							}
+				const registration = await prisma.$transaction(async tx => {
+					const currentStatus = await lockRegistrationStatus(tx, id);
+					if (currentStatus === null) return null;
+
+					const updated = await tx.registration.update({
+						where: { id },
+						data: {
+							...dataToUpdate,
+							updatedAt: new Date()
 						},
-						event: {
-							select: {
-								id: true,
-								name: true,
-								startDate: true,
-								endDate: true
-							}
-						},
-						ticket: {
-							select: {
-								id: true,
-								name: true,
-								price: true
+						include: {
+							user: {
+								select: {
+									id: true,
+									name: true,
+									email: true
+								}
+							},
+							event: {
+								select: {
+									id: true,
+									name: true,
+									startDate: true,
+									endDate: true
+								}
+							},
+							ticket: {
+								select: {
+									id: true,
+									name: true,
+									price: true
+								}
 							}
 						}
+					});
+
+					// Keep the ticket stock in step when the edit takes or gives back a seat.
+					// Admins may reactivate a registration on a sold-out ticket, so stock is not checked here.
+					const seatChange = Number(holdsSeat(updated.status)) - Number(holdsSeat(currentStatus));
+					if (seatChange !== 0) {
+						await tx.ticket.update({ where: { id: updated.ticketId }, data: { soldCount: { increment: seatChange } } });
 					}
+
+					return updated;
 				});
+
+				if (!registration) {
+					span.addEvent("registration.not_found");
+					span.setStatus({ code: SpanStatusCode.OK });
+
+					const { response, statusCode } = notFoundResponse("報名記錄不存在");
+					return reply.code(statusCode).send(response);
+				}
 
 				span.addEvent("registration.updated");
 
@@ -532,20 +555,28 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 				if (registration.ticket?.id) span.setAttribute("ticket.id", registration.ticket.id);
 				span.setAttribute("registration.ticketId", registration.ticketId);
 
-				span.addEvent("database.query.delete");
-				await prisma.registration.delete({
-					where: { id }
+				span.addEvent("database.transaction.delete");
+				const deleted = await prisma.$transaction(async tx => {
+					const currentStatus = await lockRegistrationStatus(tx, id);
+					if (currentStatus === null) return false;
+
+					await tx.registration.delete({ where: { id } });
+
+					// A cancelled registration already gave its seat back
+					if (holdsSeat(currentStatus)) {
+						await tx.ticket.update({ where: { id: registration.ticketId }, data: { soldCount: { decrement: 1 } } });
+					}
+
+					return true;
 				});
 
-				span.addEvent("database.query.update_ticket_count");
-				await prisma.ticket.update({
-					where: { id: registration.ticketId },
-					data: {
-						soldCount: {
-							decrement: 1
-						}
-					}
-				});
+				if (!deleted) {
+					span.addEvent("registration.not_found");
+					span.setStatus({ code: SpanStatusCode.OK });
+
+					const { response, statusCode } = notFoundResponse("報名記錄不存在");
+					return reply.code(statusCode).send(response);
+				}
 
 				span.addEvent("registration.deleted");
 				span.setStatus({ code: SpanStatusCode.OK });
