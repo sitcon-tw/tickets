@@ -372,7 +372,7 @@ function SponsorForm({ sponsor, eventId, onSavingChange, onClose, onSaved }: Spo
 		preview: { "zh-Hant": "預覽", en: "Preview" },
 		optional: { "zh-Hant": "選填", en: "optional" },
 		hasErrors: { "zh-Hant": "此分頁有需要修正的欄位", en: "This tab has fields to fix" },
-		errNameRequired: { "zh-Hant": "請至少輸入一種語言的廠商名稱。", en: "Enter the sponsor name in at least one language." },
+		errNameRequired: { "zh-Hant": "請輸入繁體中文廠商名稱。", en: "Enter the Traditional Chinese sponsor name." },
 		errLogoRequired: { "zh-Hant": "請輸入 Logo 圖片網址，或上傳圖片。", en: "Enter the logo image URL or upload an image." },
 		errLogoInvalid: {
 			"zh-Hant": "請輸入以 http:// 或 https:// 開頭的有效網址，或上傳圖片。",
@@ -394,7 +394,7 @@ function SponsorForm({ sponsor, eventId, onSavingChange, onClose, onSaved }: Spo
 	const submitLock = useRef(false);
 
 	const errors: FormErrors = {};
-	if (!LANGUAGES.some(({ code }) => values.name[code].trim())) errors.name = t.errNameRequired;
+	if (!values.name["zh-Hant"].trim()) errors.name = t.errNameRequired;
 	const logoUrl = values.logoUrl.trim();
 	if (!logoUrl) errors.logoUrl = t.errLogoRequired;
 	else if (!isLogoSource(logoUrl)) errors.logoUrl = t.errLogoInvalid;
@@ -439,9 +439,8 @@ function SponsorForm({ sponsor, eventId, onSavingChange, onClose, onSaved }: Spo
 			return;
 		}
 		if (errors.name) {
-			const firstLang = LANGUAGES[0].code;
-			dispatch({ type: "setTab", tab: firstLang });
-			focusField(`sponsor-name-${firstLang}`);
+			dispatch({ type: "setTab", tab: "zh-Hant" });
+			focusField("sponsor-name-zh-Hant");
 			return;
 		}
 
@@ -637,12 +636,13 @@ function SponsorForm({ sponsor, eventId, onSavingChange, onClose, onSaved }: Spo
 					</TabsContent>
 
 					{LANGUAGES.map(({ code, label }) => {
-						const nameError = code === LANGUAGES[0].code ? liveError("name") : undefined;
+						const required = code === "zh-Hant";
+						const nameError = required ? liveError("name") : undefined;
 						return (
 							<TabsContent key={code} value={code} className="space-y-4 pt-2">
 								<div className="space-y-2">
 									<Label htmlFor={`sponsor-name-${code}`}>
-										{t.sponsorName} ({label})
+										{t.sponsorName} ({label}) {required ? "*" : <span className="font-normal text-muted-foreground">({t.optional})</span>}
 									</Label>
 									<Input
 										{...fieldProps(`sponsor-name-${code}`, nameError)}

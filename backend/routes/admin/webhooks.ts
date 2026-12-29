@@ -8,7 +8,7 @@ import { tracer } from "#lib/tracing";
 import { requireEventAccess } from "#middleware/auth";
 import { webhookSchemas } from "#schemas";
 import { conflictResponse, notFoundResponse, serverErrorResponse, successPaginatedResponse, successResponse, validationErrorResponse } from "#utils/response";
-import { getFailedDeliveries, retryFailedDelivery, testWebhookEndpoint } from "#utils/webhook";
+import { getFailedDeliveries, resendConfirmedRegistrations, retryFailedDelivery, testWebhookEndpoint } from "#utils/webhook";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { WebhookDeliveryStatusSchema, WebhookEventTypeSchema } from "@sitcontix/types";
 import type { FastifyPluginAsync } from "fastify";
@@ -462,6 +462,62 @@ const webhooksRoutes: FastifyPluginAsync = async fastify => {
 				});
 				request.log.error({ error }, "Get failed deliveries error");
 				const { response, statusCode } = serverErrorResponse("Failed to get deliveries");
+				return reply.code(statusCode).send(response);
+			} finally {
+				span.end();
+			}
+		}
+	);
+
+	/**
+	 * Resend confirmed registrations, one batch per request. The client repeats with `nextCursor` until it is null.
+	 */
+	fastify.withTypeProvider<ZodTypeProvider>().post(
+		"/events/:eventId/webhook/resend-registrations",
+		{
+			preHandler: [requireEventAccess("webhooks:manage")],
+			schema: webhookSchemas.resendRegistrations
+		},
+		async (request, reply) => {
+			const { eventId } = request.params;
+			const span = tracer.startSpan("route.admin.webhooks.resendRegistrations", {
+				attributes: {
+					"event.id": eventId
+				}
+			});
+
+			try {
+				const webhook = await prisma.webhookEndpoint.findUnique({
+					where: { eventId },
+					select: { isActive: true, eventTypes: true }
+				});
+
+				if (!webhook) {
+					span.setStatus({ code: SpanStatusCode.OK });
+					const { response, statusCode } = notFoundResponse("Webhook not found");
+					return reply.code(statusCode).send(response);
+				}
+
+				if (!webhook.isActive || !webhook.eventTypes.includes("registration_confirmed")) {
+					span.setStatus({ code: SpanStatusCode.OK });
+					const { response, statusCode } = validationErrorResponse("Webhook must be enabled and subscribed to registration_confirmed");
+					return reply.code(statusCode).send(response);
+				}
+
+				const result = await resendConfirmedRegistrations(eventId, request.body.cursor);
+
+				span.setAttribute("webhook.resend.sent", result.sent);
+				span.setAttribute("webhook.resend.failed", result.failed);
+				span.setStatus({ code: SpanStatusCode.OK });
+				return reply.send(successResponse(result, "Registrations resent"));
+			} catch (error) {
+				span.recordException(error as Error);
+				span.setStatus({
+					code: SpanStatusCode.ERROR,
+					message: "Failed to resend registrations"
+				});
+				request.log.error({ error }, "Resend registrations error");
+				const { response, statusCode } = serverErrorResponse("Failed to resend registrations");
 				return reply.code(statusCode).send(response);
 			} finally {
 				span.end();

@@ -47,15 +47,15 @@ export function isEmptyAnswer(value: unknown): boolean {
 	return false;
 }
 
-/** The strings a submitted answer may equal for one option (plain string, localized record, or legacy `{ label, value }`). */
+/** The non-blank strings a submitted answer may equal for one option (plain string, localized record, or legacy `{ label, value }`). */
 export function optionValues(option: FormFieldOption): string[] {
 	if (typeof option === "string") return [option];
 	if (option === null || typeof option !== "object") return [];
 	const legacy = option as { label?: unknown; value?: unknown };
 	if (typeof legacy.value === "string") return [legacy.value];
 	if (typeof legacy.label === "string") return [legacy.label];
-	if (legacy.label && typeof legacy.label === "object") return Object.values(legacy.label as Record<string, unknown>).filter((v): v is string => typeof v === "string");
-	return Object.values(option as Record<string, unknown>).filter((v): v is string => typeof v === "string");
+	if (legacy.label && typeof legacy.label === "object") return Object.values(legacy.label as Record<string, unknown>).filter((v): v is string => typeof v === "string" && v !== "");
+	return Object.values(option as Record<string, unknown>).filter((v): v is string => typeof v === "string" && v !== "");
 }
 
 function allowedValues(field: FormLogicField): string[] {
@@ -85,13 +85,25 @@ function answerToText(answer: unknown): string {
 	return JSON.stringify(answer) ?? "";
 }
 
-function evaluateCondition(condition: FilterCondition, context: FormLogicContext, isVisible: (fieldId: string) => boolean, fieldIds: Set<string>): boolean {
+/**
+ * True when the answer is the expected text, or both name the same option in different languages
+ * (an option's stored value changes when an English label is added to it later).
+ */
+function answerEquals(field: FormLogicField | undefined, answer: string, expected: string): boolean {
+	if (answer === expected) return true;
+	return (field?.options ?? []).some(option => {
+		const values = optionValues(option);
+		return values.includes(answer) && values.includes(expected);
+	});
+}
+
+function evaluateCondition(condition: FilterCondition, context: FormLogicContext, isVisible: (fieldId: string) => boolean, byId: Map<string, FormLogicField>): boolean {
 	switch (condition.type) {
 		case "ticket":
 			return condition.ticketId ? context.ticketId === condition.ticketId : true;
 
 		case "field": {
-			if (!condition.fieldId || !fieldIds.has(condition.fieldId)) return true;
+			if (!condition.fieldId || !byId.has(condition.fieldId)) return true;
 			// A hidden field does not have an answer, whatever is still in the form state.
 			const answer = isVisible(condition.fieldId) ? context.formData[condition.fieldId] : undefined;
 			switch (condition.operator ?? "equals") {
@@ -100,7 +112,7 @@ function evaluateCondition(condition: FilterCondition, context: FormLogicContext
 				case "notFilled":
 					return isEmptyAnswer(answer);
 				case "equals":
-					return answer === undefined || answer === null ? false : answerToText(answer) === (condition.value ?? "");
+					return answer === undefined || answer === null ? false : answerEquals(byId.get(condition.fieldId), answerToText(answer), condition.value ?? "");
 				default:
 					return true;
 			}
@@ -123,7 +135,6 @@ function evaluateCondition(condition: FilterCondition, context: FormLogicContext
  */
 export function getVisibleFieldIds(fields: FormLogicField[], context: FormLogicContext): Set<string> {
 	const byId = new Map(fields.map(field => [field.id, field]));
-	const fieldIds = new Set(byId.keys());
 	const resolved = new Map<string, boolean>();
 	const visiting = new Set<string>();
 
@@ -138,7 +149,7 @@ export function getVisibleFieldIds(fields: FormLogicField[], context: FormLogicC
 		const filter = normalizeFilter(field.filters);
 		let visible = true;
 		if (filter) {
-			const results = filter.conditions.map(condition => evaluateCondition(condition, context, isVisible, fieldIds));
+			const results = filter.conditions.map(condition => evaluateCondition(condition, context, isVisible, byId));
 			const conditionsMet = filter.operator === "and" ? results.every(Boolean) : results.some(Boolean);
 			visible = filter.action === "display" ? conditionsMet : !conditionsMet;
 		}

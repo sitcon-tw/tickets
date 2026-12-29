@@ -93,6 +93,8 @@ import {
 	WebhookEndpointCreateRequestSchema,
 	WebhookEndpointSchema,
 	WebhookEndpointUpdateRequestSchema,
+	WebhookResendRequestSchema,
+	WebhookResendResponseSchema,
 	WebhookTestRequestSchema,
 	WebhookTestResponseSchema
 } from "@sitcontix/types";
@@ -2027,6 +2029,12 @@ export const WebhookTestResultResponseSchema = z.object({
 	data: WebhookTestResponseSchema
 });
 
+export const WebhookResendResultResponseSchema = z.object({
+	success: z.literal(true),
+	message: z.string(),
+	data: WebhookResendResponseSchema
+});
+
 export const WebhookDeliveriesListResponseSchema = PaginatedResponseSchema(WebhookDeliverySchema);
 
 export const webhookSchemas = {
@@ -2096,6 +2104,18 @@ export const webhookSchemas = {
 		querystring: PaginationQuerySchemaExtended,
 		response: {
 			200: WebhookDeliveriesListResponseSchema,
+			500: ErrorResponseSchema
+		}
+	},
+	resendRegistrations: {
+		description: "分批重新傳送所有已確認報名的 Webhook",
+		tags: ["admin/webhooks"],
+		params: EventIdParamSchema,
+		body: WebhookResendRequestSchema,
+		response: {
+			200: WebhookResendResultResponseSchema,
+			404: ErrorResponseSchema,
+			422: ErrorResponseSchema,
 			500: ErrorResponseSchema
 		}
 	},
