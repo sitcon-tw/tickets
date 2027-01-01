@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 	const foundEvent = await getServerEvent(eventSlug);
 	if (foundEvent) {
 		const eventName = getMetadataText(foundEvent.name, locale, "SITCON Event");
-		const eventDescription = getMetadataText(foundEvent.plainDescription || foundEvent.description, locale, `Register for ${eventName}`);
+		const eventDescription = getMetadataText(foundEvent.plainDescription, locale, "") || getMetadataText(foundEvent.description, locale, `Register for ${eventName}`);
 		const ogImageUrl = foundEvent.ogImage;
 		const faviconUrl = foundEvent.favicon;
 

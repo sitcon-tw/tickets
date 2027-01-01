@@ -21,7 +21,7 @@ export async function generateMetadata({ params }: { params: Promise<{ locale: s
 	const ticket = await getServerTicket(ticketId);
 	if (ticket) {
 		const ticketName = getMetadataText(ticket.name, locale, "Ticket");
-		const ticketDescription = getMetadataText(ticket.plainDescription || ticket.description, locale, `Register for ${ticketName}`);
+		const ticketDescription = getMetadataText(ticket.plainDescription, locale, "") || getMetadataText(ticket.description, locale, `Register for ${ticketName}`);
 
 		return {
 			title: `${ticketName} - ${siteName}`,
