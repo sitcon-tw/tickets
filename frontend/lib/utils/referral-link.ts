@@ -69,15 +69,22 @@ function updateStoredReferral(eventSlug: string, changes: StoredReferral): void 
 
 const linksOnThisPage = new Set<string>();
 
+const handledKey = (eventSlug: string, code: string) => `${KEY_PREFIX}${eventSlug}:${code}`;
+
+/** Whether this tab has dealt with the link already. The address bar can go on showing it after that person has signed out. */
+export function isReferralLinkHandled(eventSlug: string, input: string | null): boolean {
+	const code = normalizeReferralCode(input);
+	return code !== null && withStorage(() => sessionStorage.getItem(handledKey(eventSlug, code)) !== null, false);
+}
+
 /**
  * Whether the page with this link is only shown again, by reloading or going back, rather than opened. The tab remembers
  * which links it has dealt with, because a page that was reloaded before it had finished loading never got that far.
  */
-function isShownAgain(link: string): boolean {
-	const key = `${KEY_PREFIX}${link}`;
+function isShownAgain(eventSlug: string, code: string): boolean {
 	const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-	const isKnown = withStorage(() => sessionStorage.getItem(key) !== null, false);
-	withStorage(() => sessionStorage.setItem(key, "1"), undefined);
+	const isKnown = isReferralLinkHandled(eventSlug, code);
+	withStorage(() => sessionStorage.setItem(handledKey(eventSlug, code), "1"), undefined);
 	return isKnown && (navigation?.type === "reload" || navigation?.type === "back_forward");
 }
 
@@ -99,7 +106,7 @@ export function rememberReferralLink(eventSlug: string): void {
 	const link = `${eventSlug}:${code}`;
 	if (!code || linksOnThisPage.has(link)) return;
 	linksOnThisPage.add(link);
-	if (isShownAgain(link)) return;
+	if (isShownAgain(eventSlug, code)) return;
 
 	const earlierLinks = (links ?? []).filter(earlier => earlier.code !== code);
 	updateStoredReferral(eventSlug, { links: [{ code, openedAt: Date.now() }, ...earlierLinks].slice(0, MAX_LINKS) });

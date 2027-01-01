@@ -1,4 +1,4 @@
-import { getPendingReferralCode } from "./referral-link";
+import { getPendingReferralCode, isReferralLinkHandled } from "./referral-link";
 
 /**
  * Where to come back to after signing in: the current page, along with the referral code the visitor came with.
@@ -6,8 +6,11 @@ import { getPendingReferralCode } from "./referral-link";
  */
 function getReturnUrl({ pathname, search }: Location): string {
 	const params = new URLSearchParams(search);
-	const code = getPendingReferralCode(pathname.split("/")[2] ?? "");
+	const eventSlug = pathname.split("/")[2] ?? "";
+	const code = getPendingReferralCode(eventSlug);
 	if (code) params.set("ref", code);
+	// Nothing left to save: the link was for whoever was signed in before, or its code can't be used
+	else if (isReferralLinkHandled(eventSlug, params.get("ref"))) params.delete("ref");
 	const query = params.toString();
 	return query ? `${pathname}?${query}` : pathname;
 }

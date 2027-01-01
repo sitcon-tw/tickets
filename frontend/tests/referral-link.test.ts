@@ -253,6 +253,23 @@ void test("signing in returns to the same page with the referral code", async ()
 	assert.equal(getLoginHref(), "/login/");
 });
 
+void test("the login link leaves out a code that the address bar still shows but is not for the next person", async () => {
+	const returnUrl = () => new URL(getLoginHref(), "http://localhost").searchParams.get("returnUrl");
+
+	await open("?ref=ALICE1");
+	settleReferralCode(EVENT, "ALICE1");
+	visit(`/zh-Hant/${EVENT}?ref=ALICE1`, "reload");
+	assert.equal(returnUrl(), `/zh-Hant/${EVENT}`, "after the session has ended");
+	clearAllStoredReferrals();
+	visit(`/zh-Hant/${EVENT}?inv=INVITE&ref=ALICE1`, "back_forward");
+	assert.equal(returnUrl(), `/zh-Hant/${EVENT}?inv=INVITE`, "after signing out");
+
+	// A tab that has not dealt with the link yet keeps it
+	openTab();
+	visit(`/zh-Hant/${EVENT}?ref=ALICE1`);
+	assert.equal(returnUrl(), `/zh-Hant/${EVENT}?ref=ALICE1`);
+});
+
 void test("the referral link leads to the event page in the visitor's language", () => {
 	assert.equal(buildReferralUrl("https://tickets.example", "en", "sitcon-demo", "ALICE1"), "https://tickets.example/en/sitcon-demo?ref=ALICE1");
 });
