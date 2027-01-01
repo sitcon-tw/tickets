@@ -210,6 +210,13 @@ async function loadVisitor(eventId: string): Promise<Visitor> {
 	return member;
 }
 
+/** Not a link to #tickets: Next.js ignores the history entry that adds, so going back from the form would stay on the form */
+function showTickets() {
+	const tickets = document.getElementById("tickets");
+	tickets?.scrollIntoView();
+	tickets?.focus({ preventScroll: true });
+}
+
 /** The top of the event page: what the visitor can do right now, depending on the ticket sale and on whether they have a ticket */
 export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: WelcomeProps) {
 	const locale = useLocale();
@@ -375,11 +382,9 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 			)}
 
 			{stage === "open" && isMember && canClaim && !heldSeat && (
-				<Button asChild variant="primary" size="lg" className="mt-4">
-					<a href="#tickets">
-						{t.claimTicket}
-						<ChevronDown />
-					</a>
+				<Button variant="primary" size="lg" className="mt-4" onClick={showTickets}>
+					{t.claimTicket}
+					<ChevronDown />
 				</Button>
 			)}
 

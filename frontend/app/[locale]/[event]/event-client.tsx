@@ -295,7 +295,7 @@ export default function Main() {
 						</div>
 
 						{/* Tickets Grid */}
-						<div id="tickets" className="scroll-mt-16 p-6 md:p-8 border-b border-border">
+						<div id="tickets" tabIndex={-1} className="scroll-mt-16 outline-none p-6 md:p-8 border-b border-border">
 							<Tickets eventId={event.id} eventSlug={eventSlug} tickets={tickets} now={now} />
 						</div>
 
