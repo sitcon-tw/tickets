@@ -3,17 +3,20 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 
 import prisma from "#config/database";
 import type { Prisma } from "#prisma/generated/prisma/client";
-import { missingPermissions, parsePermissionList } from "#lib/access";
+import { exceedsActorAccess, resolveAccess } from "#lib/access";
 import { tracer } from "#lib/tracing";
 import { requirePermission } from "#middleware/auth";
 import { userSchemas } from "#schemas";
 import { parseStringList } from "#utils/json";
 import { logger } from "#utils/logger";
-import { conflictResponse, forbiddenResponse, notFoundResponse, serverErrorResponse, successResponse, validationErrorResponse } from "#utils/response";
+import { conflictResponse, errorResponse, notFoundResponse, serverErrorResponse, successResponse, validationErrorResponse } from "#utils/response";
 import { SpanStatusCode } from "@opentelemetry/api";
-import { BUILTIN_ROLE_PERMISSIONS, UserRoleSchema } from "@sitcontix/types";
+import { UserRoleSchema } from "@sitcontix/types";
 
 const componentLogger = logger.child({ component: "admin/users" });
+
+/** A refused edit. The admin page shows the message of this code in place; any other 403 sends people back to the home page. */
+const editDeniedResponse = (message: string) => errorResponse("PERMISSION_DENIED", message, null, 403);
 
 const adminUsersRoutes: FastifyPluginAsync = async fastify => {
 	// List users
@@ -207,133 +210,132 @@ const adminUsersRoutes: FastifyPluginAsync = async fastify => {
 			});
 
 			try {
-				span.addEvent("database.query.existing_user");
-
-				const existingUser = await prisma.user.findUnique({
-					where: { id }
-				});
-
-				if (!existingUser) {
-					span.setStatus({ code: SpanStatusCode.OK });
-					const { response, statusCode } = notFoundResponse("用戶不存在");
-					return reply.code(statusCode).send(response);
-				}
-
 				const actor = request.access!;
 
-				// Prevent admins from locking themselves out by changing their own role or deactivating their own account
-				const changesOwnRole = (updateData.role !== undefined && updateData.role !== existingUser.role) || (updateData.roleId !== undefined && updateData.roleId !== existingUser.roleId);
-				if (request.user?.id === id && (changesOwnRole || updateData.isActive === false)) {
-					span.setStatus({ code: SpanStatusCode.OK });
-					const { response, statusCode } = forbiddenResponse("無法變更自己的角色或停用自己的帳號");
-					return reply.code(statusCode).send(response);
-				}
+				const result = await prisma.$transaction(async tx => {
+					span.addEvent("database.query.existing_user");
 
-				// Only full admins may touch admin accounts or hand out the admin role
-				if (actor.role !== "admin" && (existingUser.role === "admin" || updateData.role === "admin")) {
-					span.setStatus({ code: SpanStatusCode.OK });
-					const { response, statusCode } = forbiddenResponse("只有管理員可以修改管理員帳號或指派管理員角色");
-					return reply.code(statusCode).send(response);
-				}
-
-				if (updateData.email && updateData.email !== existingUser.email) {
-					span.addEvent("database.check.email_conflict");
-
-					const emailConflict = await prisma.user.findFirst({
-						where: {
-							email: updateData.email,
-							id: { not: id }
-						}
+					// Lock the user until the update is written, so the checks below still hold when it happens
+					await tx.$queryRaw`SELECT id FROM "user" WHERE id = ${id} FOR UPDATE`;
+					const existingUser = await tx.user.findUnique({
+						where: { id },
+						include: { customRole: true }
 					});
 
-					if (emailConflict) {
-						span.setStatus({ code: SpanStatusCode.OK });
-						const { response, statusCode } = conflictResponse("電子郵件已被使用");
-						return reply.code(statusCode).send(response);
+					if (!existingUser) return notFoundResponse("用戶不存在");
+
+					// Prevent admins from locking themselves out by changing their own role or deactivating their own account
+					const changesOwnRole = (updateData.role !== undefined && updateData.role !== existingUser.role) || (updateData.roleId !== undefined && updateData.roleId !== existingUser.roleId);
+					if (request.user?.id === id && (changesOwnRole || updateData.isActive === false)) {
+						return editDeniedResponse("無法變更自己的角色或停用自己的帳號");
 					}
-				}
 
-				const validRoles = ["admin", "viewer", "eventAdmin", "custom"];
-				if (updateData.role && !validRoles.includes(updateData.role)) {
-					span.setAttribute("validation.error", `Invalid role: ${updateData.role}`);
-					span.setAttribute("validation.field", "role");
-					span.setAttribute("validation.validRoles", validRoles.join(","));
-					span.setStatus({ code: SpanStatusCode.OK });
-					const { response, statusCode } = validationErrorResponse("無效的用戶角色");
-					return reply.code(statusCode).send(response);
-				}
-
-				if (updateData.role) {
-					span.setAttribute("user.role.new", updateData.role);
-				}
-
-				// Work out the custom role the user ends up with (undefined = unchanged)
-				const nextRole = updateData.role ?? existingUser.role;
-				let nextRoleId: string | null | undefined;
-				if (updateData.role !== undefined || updateData.roleId !== undefined) {
-					nextRoleId = nextRole === "custom" ? (updateData.roleId ?? existingUser.roleId) : null;
-				}
-
-				// Nobody may hand out more access than they have themselves
-				let grantedPermissions: readonly string[] = [];
-				let grantsAllEvents = false;
-				if (nextRole === "custom" && nextRoleId !== undefined) {
-					const customRole = nextRoleId ? await prisma.role.findUnique({ where: { id: nextRoleId } }) : null;
-					if (!customRole) {
-						span.setStatus({ code: SpanStatusCode.OK });
-						const { response, statusCode } = validationErrorResponse("請選擇有效的自訂角色");
-						return reply.code(statusCode).send(response);
+					// Only full admins may touch admin accounts or hand out the admin role
+					if (actor.role !== "admin" && (existingUser.role === "admin" || updateData.role === "admin")) {
+						return editDeniedResponse("只有管理員可以修改管理員帳號或指派管理員角色");
 					}
-					grantedPermissions = parsePermissionList(customRole.permissions);
-					grantsAllEvents = customRole.allEvents;
-				} else if (nextRole === "eventAdmin" && (updateData.role !== undefined || updateData.roleId !== undefined)) {
-					grantedPermissions = BUILTIN_ROLE_PERMISSIONS.eventAdmin;
-				}
 
-				const missing = actor.role === "admin" ? [] : missingPermissions(actor, grantedPermissions);
-				if (missing.length > 0 || (grantsAllEvents && !actor.allEvents)) {
-					span.setStatus({ code: SpanStatusCode.OK });
-					const { response, statusCode } = forbiddenResponse("無法指派超出自己權限範圍的角色");
-					return reply.code(statusCode).send(response);
-				}
-
-				if (updateData.permissions && !actor.allEvents && updateData.permissions.some(eventId => !actor.eventIds.includes(eventId))) {
-					span.setStatus({ code: SpanStatusCode.OK });
-					const { response, statusCode } = forbiddenResponse("無法指派自己無權管理的活動");
-					return reply.code(statusCode).send(response);
-				}
-
-				const { permissions, roleId: _roleId, ...restUpdateData } = updateData;
-				const updatePayload: Prisma.UserUncheckedUpdateInput = {
-					...restUpdateData,
-					...(permissions && { permissions: JSON.stringify(permissions) }),
-					...(nextRoleId !== undefined && { roleId: nextRoleId }),
-					updatedAt: new Date()
-				};
-
-				span.addEvent("database.update.user");
-
-				const user = await prisma.user.update({
-					where: { id },
-					data: updatePayload,
-					select: {
-						id: true,
-						name: true,
-						email: true,
-						emailVerified: true,
-						image: true,
-						role: true,
-						permissions: true,
-						roleId: true,
-						customRole: { select: { id: true, name: true } },
-						isActive: true,
-						phoneNumber: true,
-						phoneVerified: true,
-						createdAt: true,
-						updatedAt: true
+					// Whatever the change is, the user's current access must be within the editor's own, even while the account is disabled
+					const currentAccess = resolveAccess(existingUser);
+					if (exceedsActorAccess(actor, [...currentAccess.permissions], currentAccess.allEvents, currentAccess.eventIds)) {
+						return editDeniedResponse("這位使用者的權限超出你的權限範圍，無法修改");
 					}
+
+					// Only full admins may change the address a user signs in with. Sending back the current one is not a change,
+					// whatever its letter case: sign-in ignores case as well.
+					if (actor.role !== "admin" && updateData.email !== undefined && updateData.email.toLowerCase() !== existingUser.email.toLowerCase()) {
+						return editDeniedResponse("只有管理員可以修改電子郵件");
+					}
+
+					if (updateData.email && updateData.email !== existingUser.email) {
+						span.addEvent("database.check.email_conflict");
+
+						const emailConflict = await tx.user.findFirst({
+							where: {
+								email: updateData.email,
+								id: { not: id }
+							}
+						});
+
+						if (emailConflict) return conflictResponse("電子郵件已被使用");
+					}
+
+					const validRoles = ["admin", "viewer", "eventAdmin", "custom"];
+					if (updateData.role && !validRoles.includes(updateData.role)) {
+						span.setAttribute("validation.error", `Invalid role: ${updateData.role}`);
+						span.setAttribute("validation.field", "role");
+						span.setAttribute("validation.validRoles", validRoles.join(","));
+						return validationErrorResponse("無效的用戶角色");
+					}
+
+					if (updateData.role) {
+						span.setAttribute("user.role.new", updateData.role);
+					}
+
+					// Work out the custom role the user ends up with (undefined = unchanged)
+					const nextRole = updateData.role ?? existingUser.role;
+					let nextRoleId: string | null | undefined;
+					if (updateData.role !== undefined || updateData.roleId !== undefined) {
+						nextRoleId = nextRole === "custom" ? (updateData.roleId ?? existingUser.roleId) : null;
+					}
+
+					let nextCustomRole = existingUser.customRole;
+					if (nextRole === "custom" && nextRoleId !== undefined) {
+						nextCustomRole = nextRoleId ? await tx.role.findUnique({ where: { id: nextRoleId } }) : null;
+						if (!nextCustomRole) return validationErrorResponse("請選擇有效的自訂角色");
+					}
+
+					const { permissions, email, roleId: _roleId, ...restUpdateData } = updateData;
+					const nextPermissions = permissions ? JSON.stringify(permissions) : existingUser.permissions;
+
+					// Nobody may hand out more access than they have themselves. What counts is the access the user ends up with.
+					const nextAccess = resolveAccess({ role: nextRole, permissions: nextPermissions, customRole: nextCustomRole });
+					if (exceedsActorAccess(actor, [...nextAccess.permissions], nextAccess.allEvents)) {
+						return editDeniedResponse("無法指派超出自己權限範圍的角色");
+					}
+					if (exceedsActorAccess(actor, [], false, permissions ?? nextAccess.eventIds)) {
+						return editDeniedResponse("無法指派自己無權管理的活動");
+					}
+
+					const updatePayload: Prisma.UserUncheckedUpdateInput = {
+						...restUpdateData,
+						...(email !== undefined && actor.role === "admin" && { email }),
+						...(permissions && { permissions: nextPermissions }),
+						...(nextRoleId !== undefined && { roleId: nextRoleId }),
+						updatedAt: new Date()
+					};
+
+					span.addEvent("database.update.user");
+
+					const user = await tx.user.update({
+						where: { id },
+						data: updatePayload,
+						select: {
+							id: true,
+							name: true,
+							email: true,
+							emailVerified: true,
+							image: true,
+							role: true,
+							permissions: true,
+							roleId: true,
+							customRole: { select: { id: true, name: true } },
+							isActive: true,
+							phoneNumber: true,
+							phoneVerified: true,
+							createdAt: true,
+							updatedAt: true
+						}
+					});
+					return { user };
 				});
 
+				if ("response" in result) {
+					span.setStatus({ code: SpanStatusCode.OK });
+					return reply.code(result.statusCode).send(result.response);
+				}
+
+				const { user } = result;
 				const userWithParsedPermissions = {
 					...user,
 					role: UserRoleSchema.parse(user.role),

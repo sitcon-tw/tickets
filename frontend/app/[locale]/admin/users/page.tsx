@@ -17,7 +17,7 @@ import { getTranslations } from "@/i18n/helpers";
 import { adminEventsAPI, adminRolesAPI, adminUsersAPI, authAPI } from "@/lib/api/endpoints";
 import { getLocalizedText } from "@/lib/utils/localization";
 import { formatDateTime } from "@/lib/utils/timezone";
-import type { Event, Role, User, UserRole } from "@sitcontix/types";
+import { BUILTIN_ROLE_PERMISSIONS, type Event, type PermissionsResponse, type Role, type User, type UserRole } from "@sitcontix/types";
 import { RefreshCw, Users } from "lucide-react";
 import { useLocale } from "next-intl";
 import React, { useCallback, useEffect, useMemo, useReducer } from "react";
@@ -34,6 +34,8 @@ type UsersUiState = {
 	events: Event[];
 	roles: Role[];
 	currentUserId: string | null;
+	/** What the signed-in user may do; null while loading (or when it failed to load) */
+	currentAccess: PermissionsResponse | null;
 	isLoading: boolean;
 	/** Set when the user list could not be loaded, so the table shows an error instead of "no users". */
 	loadError: string | null;
@@ -54,6 +56,7 @@ type UsersUiAction =
 	| { type: "eventsLoaded"; events: Event[] }
 	| { type: "rolesLoaded"; roles: Role[] }
 	| { type: "currentUserLoaded"; id: string }
+	| { type: "currentAccessLoaded"; access: PermissionsResponse }
 	| { type: "searchChanged"; value: string }
 	| { type: "roleFilterChanged"; value: RoleFilter }
 	| { type: "statusFilterChanged"; value: StatusFilter }
@@ -82,6 +85,8 @@ function usersUiReducer(state: UsersUiState, action: UsersUiAction): UsersUiStat
 			return { ...state, roles: action.roles };
 		case "currentUserLoaded":
 			return { ...state, currentUserId: action.id };
+		case "currentAccessLoaded":
+			return { ...state, currentAccess: action.access };
 		case "searchChanged":
 			return { ...state, searchTerm: action.value };
 		case "roleFilterChanged":
@@ -126,6 +131,20 @@ function getErrorMessage(error: unknown) {
 	return error instanceof Error ? error.message : String(error);
 }
 
+/** Same rule as the backend, which is the one that decides; this only keeps the form from offering an edit it will refuse. */
+function exceedsAccess(user: User, access: PermissionsResponse, roles: Role[]): boolean {
+	if (access.role === "admin") return false;
+	if (user.role === "admin") return true;
+
+	const role = user.role === "custom" ? roles.find(candidate => candidate.id === user.roleId) : undefined;
+	const permissions = user.role === "eventAdmin" ? BUILTIN_ROLE_PERMISSIONS.eventAdmin : (role?.permissions ?? []);
+	if (permissions.some(permission => !access.grantedPermissions.includes(permission))) return true;
+	if (access.allEvents) return false;
+
+	const eventIds = user.role === "eventAdmin" || role ? (user.permissions ?? []) : [];
+	return !!role?.allEvents || eventIds.some(eventId => !access.permissions.includes(eventId));
+}
+
 export default function UsersPage() {
 	const locale = useLocale();
 	const { showAlert } = useAlert();
@@ -140,6 +159,7 @@ export default function UsersPage() {
 			events,
 			roles,
 			currentUserId,
+			currentAccess,
 			isLoading,
 			loadError,
 			isSaving,
@@ -159,6 +179,7 @@ export default function UsersPage() {
 		events: [],
 		roles: [],
 		currentUserId: null,
+		currentAccess: null,
 		isLoading: true,
 		loadError: null,
 		isSaving: false,
@@ -227,6 +248,10 @@ export default function UsersPage() {
 		selfEditNotice: {
 			"zh-Hant": "這是你自己的帳號：為避免把自己鎖在外面，無法變更自己的角色與狀態。",
 			en: "This is your own account: your role and status can't be changed here so you don't lock yourself out."
+		},
+		readOnlyNotice: {
+			"zh-Hant": "這位使用者的權限超出你的權限範圍，你只能查看資料，無法修改。",
+			en: "This user has access that you don't, so you can view their details but not change them."
 		},
 		confirmDeactivateTitle: { "zh-Hant": "停用此使用者？", en: "Deactivate this user?" },
 		confirmDeactivateDescription: {
@@ -326,6 +351,14 @@ export default function UsersPage() {
 			})
 			.catch(error => console.error("Failed to load current session:", error));
 
+		// Only used to make users with more access read-only; without it the backend still refuses the change.
+		authAPI
+			.getPermissions()
+			.then(response => {
+				if (!cancelled && response.data) dispatchUsersUi({ type: "currentAccessLoaded", access: response.data });
+			})
+			.catch(error => console.error("Failed to load current permissions:", error));
+
 		return () => {
 			cancelled = true;
 		};
@@ -335,10 +368,11 @@ export default function UsersPage() {
 	const closeEditModal = useCallback(() => dispatchUsersUi({ type: "closeEdit" }), []);
 
 	const isEditingSelf = !!editingUser && editingUser.id === currentUserId;
+	const isReadOnly = !!editingUser && !!currentAccess && exceedsAccess(editingUser, currentAccess, roles);
 
 	async function handleUpdateUser(e: React.FormEvent<HTMLFormElement>) {
 		e.preventDefault();
-		if (!editingUser || isSaving) return;
+		if (!editingUser || isSaving || isReadOnly) return;
 
 		if (!isEditingSelf) {
 			if (editingUser.isActive && !selectedActive) {
@@ -548,6 +582,7 @@ export default function UsersPage() {
 							</dl>
 
 							{isEditingSelf && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">{t.selfEditNotice}</p>}
+							{isReadOnly && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">{t.readOnlyNotice}</p>}
 
 							<div className="space-y-2">
 								<Label htmlFor="user-role">{t.role}</Label>
@@ -558,7 +593,7 @@ export default function UsersPage() {
 											? dispatchUsersUi({ type: "roleChanged", role: "custom", roleId: value.slice("custom:".length) })
 											: dispatchUsersUi({ type: "roleChanged", role: value as UserRole, roleId: "" })
 									}
-									disabled={isEditingSelf}
+									disabled={isEditingSelf || isReadOnly}
 								>
 									<SelectTrigger id="user-role" className="w-full">
 										<SelectValue placeholder={t.pickRole} />
@@ -587,7 +622,7 @@ export default function UsersPage() {
 
 							<div className="space-y-2">
 								<Label htmlFor="user-status">{t.status}</Label>
-								<Select value={selectedActive ? "true" : "false"} onValueChange={value => dispatchUsersUi({ type: "activeChanged", active: value === "true" })} disabled={isEditingSelf}>
+								<Select value={selectedActive ? "true" : "false"} onValueChange={value => dispatchUsersUi({ type: "activeChanged", active: value === "true" })} disabled={isEditingSelf || isReadOnly}>
 									<SelectTrigger id="user-status" className="w-full">
 										<SelectValue />
 									</SelectTrigger>
@@ -610,7 +645,12 @@ export default function UsersPage() {
 										) : (
 											events.map(event => (
 												<Label key={event.id} htmlFor={`event-${event.id}`} className="flex cursor-pointer items-center gap-3 border-b p-3 font-normal last:border-b-0 hover:bg-muted/50">
-													<Checkbox id={`event-${event.id}`} checked={selectedEventIds.includes(event.id)} onCheckedChange={() => dispatchUsersUi({ type: "toggleEvent", eventId: event.id })} />
+													<Checkbox
+														id={`event-${event.id}`}
+														checked={selectedEventIds.includes(event.id)}
+														onCheckedChange={() => dispatchUsersUi({ type: "toggleEvent", eventId: event.id })}
+														disabled={isReadOnly}
+													/>
 													<span className="leading-snug">{getLocalizedText(event.name, locale)}</span>
 												</Label>
 											))
@@ -624,7 +664,7 @@ export default function UsersPage() {
 								<Button type="button" variant="secondary" onClick={closeEditModal}>
 									{t.cancel}
 								</Button>
-								<Button type="submit" variant="primary" isLoading={isSaving}>
+								<Button type="submit" variant="primary" isLoading={isSaving} disabled={isReadOnly}>
 									{t.save}
 								</Button>
 							</DialogFooter>
