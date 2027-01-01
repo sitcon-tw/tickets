@@ -4,7 +4,7 @@ import webhooksRoutes from "#routes/admin/webhooks";
 import { dispatchWebhook, getFailedDeliveries, processWebhookRetries, resendConfirmedRegistrations, retryFailedDelivery } from "#utils/webhook";
 import type { WebhookNotification } from "@sitcontix/types";
 import assert from "node:assert/strict";
-import { after, before, beforeEach, test } from "node:test";
+import { after, beforeEach, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { assertTestDatabase, buildTestApp, createTestUser, signInAs } from "./helpers/app";
 import { ENDPOINT_HOST, resolveHost, startEndpoint, treatLoopbackAsPublic } from "./helpers/webhook-endpoint";
@@ -22,7 +22,7 @@ const notification: WebhookNotification = {
 
 let event: Event;
 
-before(() => assertTestDatabase());
+assertTestDatabase();
 
 beforeEach(async () => {
 	await prisma.event.deleteMany();
