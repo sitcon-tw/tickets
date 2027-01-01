@@ -7,10 +7,12 @@ import { useRouter } from "@/i18n/navigation";
 import { authAPI, registrationsAPI, smsVerificationAPI } from "@/lib/api/endpoints";
 import { getReferrer, type Referrer } from "@/lib/api/referral-source";
 import { useMyReferral } from "@/lib/hooks/useMyReferral";
+import { useServerTime } from "@/lib/hooks/useServerTime";
 import { WelcomeProps } from "@/lib/types/components";
 import { getLoginHref } from "@/lib/utils/login-url";
 import { claimStoredReferral } from "@/lib/utils/referral-link";
-import { currentSalePhase, getEventStage, hasAvailableTicket, isSaleOver, nextSaleStart } from "@/lib/utils/sale-phase";
+import { currentSalePhase, getEventStage, hasAvailableTicket, isSaleOver, isTicketExpired, nextSaleStart } from "@/lib/utils/sale-phase";
+import { readStoredTicketSelection, writeStoredTicketSelection } from "@/lib/utils/ticketSelection";
 import { formatTaiwanDateTime } from "@/lib/utils/timezone";
 import { ChevronDown } from "lucide-react";
 import { useLocale } from "next-intl";
@@ -137,6 +139,18 @@ const welcomeTranslations = {
 		"zh-Hant": "目前開放的票種都已售完。",
 		en: "All tickets that are currently available have been claimed."
 	},
+	seatHeld: {
+		"zh-Hant": "你的座位還在保留中",
+		en: "Your seat is still being held"
+	},
+	seatHeldUntil: {
+		"zh-Hant": "還沒完成索票。請在 {time}前送出報名表單，逾時座位就會釋出。",
+		en: "You haven't claimed your ticket yet. Submit the registration form before {time}, or your seat will be released."
+	},
+	continueRegistration: {
+		"zh-Hant": "繼續報名",
+		en: "Continue registration"
+	},
 	viewMyReferralCode: {
 		"zh-Hant": "查看我的推薦碼",
 		en: "View my referral code"
@@ -167,11 +181,13 @@ const welcomeTranslations = {
 	}
 };
 
-type Member = { status: "member"; userId: string; hasTicket: boolean; phoneVerified: boolean };
+/** A seat that is kept for the visitor while they fill out the registration form */
+type Hold = { ticketId: string; expiresAt: Date; saleEnd?: Date | null };
+type Member = { status: "member"; userId: string; hasTicket: boolean; hold: Hold | null; phoneVerified: boolean };
 type Visitor = { status: "loading" } | { status: "anonymous" } | Member;
 
 async function loadVisitor(eventId: string): Promise<Visitor> {
-	const member: Member = { status: "member", userId: "", hasTicket: false, phoneVerified: false };
+	const member: Member = { status: "member", userId: "", hasTicket: false, hold: null, phoneVerified: false };
 	try {
 		const session = await authAPI.getSession();
 		if (!session) return { status: "anonymous" };
@@ -184,6 +200,9 @@ async function loadVisitor(eventId: string): Promise<Visitor> {
 	try {
 		const registrations = (await registrationsAPI.getAll()).data.filter(registration => registration.event?.id === eventId);
 		if (registrations.some(registration => registration.status === "confirmed")) return { ...member, hasTicket: true };
+		for (const { status, ticketId, ticket, holdExpiresAt } of registrations) {
+			if (status === "pending" && holdExpiresAt) member.hold = { ticketId, expiresAt: holdExpiresAt, saleEnd: ticket.saleEnd };
+		}
 		member.phoneVerified = (await smsVerificationAPI.getStatus()).data.phoneVerified;
 	} catch (error) {
 		console.error("Failed to load registrations", error);
@@ -207,6 +226,10 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 	const hasTicket = visitor.status === "member" && visitor.hasTicket;
 	const stage = getEventStage(event, hasTicket, now);
 	const phase = currentSalePhase(event, now);
+	const hold = visitor.status === "member" ? visitor.hold : null;
+	const holdNow = useServerTime([hold?.expiresAt]);
+	// The form turns people away once the sale of their ticket has ended
+	const heldSeat = hold && hold.expiresAt > holdNow && !isTicketExpired(hold, now) && stage !== "legacy" ? hold : null;
 
 	// Sharing is the point during pre-registration. Once tickets are available they come first, so the code is folded away
 	// and not even requested: that is when the backend is busiest.
@@ -287,13 +310,26 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 				lines = [isMember ? t.claimDescription : null];
 			} else {
 				title = isMember ? t.noTicketYet : t.allSoldOut;
-				lines = [isMember ? t.allSoldOut : t.loginToViewRegistration, nextSaleLine];
+				lines = [isMember ? t.allSoldOut : t.loginToViewRegistration, nextSaleLine, invitedTicketLine];
 			}
 			break;
 		case "closed":
 			title = saleOver ? t.saleOver : t.salePaused;
 			lines = [nextSaleLine, isMember ? (saleOver ? t.noTicket : t.stillNoTicket) : t.loginToViewRegistration, invitedTicketLine];
 			break;
+	}
+
+	if (heldSeat) {
+		title = t.seatHeld;
+		lines = [t.seatHeldUntil.replace("{time}", formatTaiwanDateTime(heldSeat.expiresAt, locale))];
+	}
+
+	function continueRegistration({ ticketId }: Hold) {
+		setIsLeaving(true);
+		// The form reads the ticket from this browser, but the seat may have been taken on another device
+		const selection = readStoredTicketSelection();
+		if (selection?.ticketId !== ticketId || selection.eventId !== eventId) writeStoredTicketSelection({ ticketId, eventId });
+		router.push(`/${eventSlug}/form`);
 	}
 
 	return (
@@ -332,7 +368,13 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 				</Button>
 			)}
 
-			{stage === "open" && isMember && canClaim && (
+			{heldSeat && (
+				<Button variant="primary" size="lg" className="mt-4" isLoading={isLeaving} onClick={() => continueRegistration(heldSeat)}>
+					{t.continueRegistration}
+				</Button>
+			)}
+
+			{stage === "open" && isMember && canClaim && !heldSeat && (
 				<Button asChild variant="primary" size="lg" className="mt-4">
 					<a href="#tickets">
 						{t.claimTicket}
