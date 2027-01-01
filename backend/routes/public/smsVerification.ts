@@ -1,7 +1,8 @@
 import prisma from "#config/database";
 import { auth } from "#lib/auth";
 import { generateVerificationCode, sendVerificationCode } from "#lib/sms";
-import { codesMatch, lockAccountAndPhone, recordAttempt, remainingDailyAttempts, type AttemptResult } from "#lib/sms-attempts";
+import { confirmCurrentCode, lockAccountAndPhone } from "#lib/sms-confirmation";
+import { codesMatch, recordAttempt, remainingDailyAttempts, type AttemptResult } from "#lib/sms-attempts";
 import { tracer } from "#lib/tracing";
 import { getClientIP, validateTurnstile } from "#lib/turnstile";
 import { requireAuth } from "#middleware/auth";
@@ -15,7 +16,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { fromNodeHeaders } from "better-auth/node";
 
 const ALREADY_VERIFIED_MESSAGE = "您的手機號碼已經驗證過了";
-const DAILY_LIMIT_MESSAGE = "驗證碼輸入次數已達上限，請於 24 小時後再試";
+const DAILY_LIMIT_MESSAGE = "驗證碼輸入次數已達上限，請稍後再試（最長 24 小時）";
 const CODE_USED_UP_MESSAGE = "驗證碼已失效，請重新發送";
 
 /** What to tell the user when there is no code left to try */
@@ -135,7 +136,7 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 						});
 
 						if (recentCodePhone) {
-							return { error: "請稍後再試，驗證碼發送間隔需 30 秒" };
+							return { error: "請稍後再試，驗證碼發送間隔需 60 秒" };
 						}
 
 						const recentCodeSender = await tx.smsVerification.findFirst({
@@ -151,7 +152,7 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 						});
 
 						if (recentCodeSender) {
-							return { error: "請稍後再試，驗證碼發送間隔需 30 秒" };
+							return { error: "請稍後再試，驗證碼發送間隔需 60 秒" };
 						}
 
 						const todayStart = new Date();
@@ -253,11 +254,17 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 					return reply.code(statusCode).send(response);
 				}
 
-				// Delivered: this is now the account's latest valid code for this number.
-				await prisma.smsVerification.update({
-					where: { id: rateLimitResult.verificationId },
-					data: { sent: true }
-				});
+				// Publish delivery in the same order as attempts and confirmations.
+				await prisma.$transaction(
+					async tx => {
+						await lockAccountAndPhone(tx, userId, sanitizedPhoneNumber);
+						await tx.smsVerification.update({
+							where: { id: rateLimitResult.verificationId },
+							data: { sent: true }
+						});
+					},
+					{ isolationLevel: "ReadCommitted" }
+				);
 
 				span.setStatus({ code: SpanStatusCode.OK });
 				return reply.send(
@@ -356,18 +363,12 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 
 				const result = await prisma.$transaction(
 					async tx => {
-						await lockAccountAndPhone(tx, userId, sanitizedPhoneNumber);
-
-						// Applied once: stops here if a concurrent request already verified this account
 						span.addEvent("sms_verification.update_verification");
-						const confirmed = await tx.smsVerification.updateMany({
-							where: { id: attempt.verificationId, verified: false, user: { phoneVerified: false } },
-							data: { verified: true }
-						});
-
-						if (confirmed.count === 0) {
-							span.addEvent("sms_verification.already_verified");
-							span.setStatus({ code: SpanStatusCode.ERROR, message: "Phone already verified" });
+						const outcome = await confirmCurrentCode(tx, userId, sanitizedPhoneNumber, attempt.verificationId);
+						if (outcome !== "confirmed") {
+							span.setStatus({ code: SpanStatusCode.ERROR, message: outcome });
+							if (outcome === "expired") return { error: attemptRefusedMessages.code_expired };
+							if (outcome === "superseded") return { error: "驗證碼已失效，請輸入最新的驗證碼" };
 							return { error: ALREADY_VERIFIED_MESSAGE };
 						}
 

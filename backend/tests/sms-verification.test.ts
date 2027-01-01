@@ -19,7 +19,7 @@ const HOUR = 60 * MINUTE;
 const USED_UP = "驗證碼已失效，請重新發送";
 const LAST_TRY_USED = "驗證碼錯誤次數過多，此驗證碼已失效，請重新發送";
 const EXPIRED = "驗證碼已過期，請重新發送";
-const DAILY_LIMIT = "驗證碼輸入次數已達上限，請於 24 小時後再試";
+const DAILY_LIMIT = "驗證碼輸入次數已達上限，請稍後再試（最長 24 小時）";
 const ALREADY_VERIFIED = "您的手機號碼已經驗證過了";
 const triesLeft = (n: number) => `驗證碼錯誤，還可以再試 ${n} 次`;
 
