@@ -15,13 +15,13 @@ import { z } from "zod/v4";
 
 import { errorMessage } from "#utils/error";
 import { logger } from "#utils/logger";
-import { fromNodeHeaders } from "better-auth/node";
 import prisma from "./config/database";
 import { closeRedis } from "./config/redis";
 import { bodySizeConfig, getCorsConfig, helmetConfig, rateLimitConfig } from "./config/security";
 import { auth } from "./lib/auth";
+import { authRequestHeaders, getClientIP } from "./lib/client-ip";
 import { MAGIC_LINK_EXPIRY_SECONDS } from "./lib/magic-link-quota";
-import { getClientIP, validateTurnstile } from "./lib/turnstile";
+import { validateTurnstile } from "./lib/turnstile";
 import routes from "./routes/index";
 import { cleanup } from "./utils/database-init";
 import { startGoogleSheetsAutoSync } from "./utils/google-sheets";
@@ -31,10 +31,7 @@ const fastifyLogger = logger.child({ component: "fastify" });
 
 const fastify = Fastify({
 	loggerInstance: fastifyLogger,
-	bodyLimit: bodySizeConfig.bodyLimit,
-	// Trust proxy for proper rate limiting and IP detection
-	// Trust all proxies when listening on 0.0.0.0 (for Cloudflare)
-	trustProxy: true
+	bodyLimit: bodySizeConfig.bodyLimit
 });
 
 // Set Zod validator and serializer compilers for automatic Zod to JSON Schema conversion
@@ -174,7 +171,7 @@ fastify.post<{ Body: MagicLinkBody }>(
 				});
 			}
 
-			const clientIP = getClientIP(request.headers);
+			const clientIP = getClientIP(request);
 			const turnstileResult = await validateTurnstile(turnstileToken, {
 				remoteip: clientIP,
 				expectedAction: "magic-link"
@@ -207,7 +204,7 @@ fastify.post<{ Body: MagicLinkBody }>(
 			// Remove turnstileToken from body before forwarding to BetterAuth
 			const { turnstileToken: _removed, ...bodyWithoutTurnstile } = request.body;
 
-			const headers = fromNodeHeaders(request.headers);
+			const headers = authRequestHeaders(request);
 			headers.set("content-type", "application/json");
 			// The body is re-serialized without turnstileToken, so the original length no longer applies
 			headers.delete("content-length");
@@ -278,7 +275,7 @@ fastify.all(
 
 			const webRequest = new Request(url, {
 				method: request.method,
-				headers: fromNodeHeaders(request.headers),
+				headers: authRequestHeaders(request),
 				body: body
 			});
 
@@ -336,7 +333,7 @@ fastify.get<{ Querystring: AuthQuerystring }>("/api/auth/magic-link/verify", asy
 
 		const webRequest = new Request(authUrl, {
 			method: "GET",
-			headers: fromNodeHeaders(request.headers)
+			headers: authRequestHeaders(request)
 		});
 
 		let response: Response;

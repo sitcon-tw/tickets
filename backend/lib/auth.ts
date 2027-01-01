@@ -7,8 +7,9 @@ import { passkey } from "@better-auth/passkey";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { APIError } from "better-auth/api";
+import { APIError, getIP } from "better-auth/api";
 import { magicLink } from "better-auth/plugins";
+import { CLIENT_IP_HEADER } from "./client-ip";
 import { checkMagicLinkSendQuota, MAGIC_LINK_EXPIRY_SECONDS } from "./magic-link-quota";
 import { tracer } from "./tracing";
 
@@ -26,6 +27,12 @@ export const auth = betterAuth({
 	baseURL: process.env.BACKEND_URI || "http://localhost:3000",
 	secret: process.env.BETTER_AUTH_SECRET,
 	trustedOrigins: [frontendUri, process.env.BACKEND_URI || "http://localhost:3000", ...devFrontendOrigins],
+	advanced: {
+		ipAddress: {
+			// Used for Better Auth's own rate limits, the daily login email limit below and the IP address stored with a session
+			ipAddressHeaders: [CLIENT_IP_HEADER]
+		}
+	},
 	session: {
 		cookieCache: {
 			enabled: true,
@@ -55,14 +62,10 @@ export const auth = betterAuth({
 				try {
 					const normalizedEmail = email.toLowerCase();
 
-					let ipAddress: string | null = null;
 					const headers = ctx?.headers ?? ctx?.request?.headers;
-					if (headers) {
-						ipAddress = headers.get("x-forwarded-for")?.split(",")[0]?.trim() || headers.get("x-real-ip") || null;
-
-						if (ipAddress) {
-							span.setAttribute("auth.ip.masked", ipAddress.substring(0, 8) + "***");
-						}
+					const ipAddress = ctx && headers ? getIP(headers, ctx.context.options) : null;
+					if (ipAddress) {
+						span.setAttribute("auth.ip.masked", ipAddress.substring(0, 8) + "***");
 					}
 
 					try {

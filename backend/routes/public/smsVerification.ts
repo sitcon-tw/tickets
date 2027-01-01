@@ -1,8 +1,9 @@
 import prisma from "#config/database";
 import { auth } from "#lib/auth";
+import { getClientIP } from "#lib/client-ip";
 import { generateVerificationCode, sendVerificationCode } from "#lib/sms";
 import { tracer } from "#lib/tracing";
-import { getClientIP, validateTurnstile } from "#lib/turnstile";
+import { validateTurnstile } from "#lib/turnstile";
 import { requireAuth } from "#middleware/auth";
 import { isPrismaErrorCode } from "#utils/prisma-errors";
 import { smsVerificationSchemas } from "#schemas";
@@ -52,7 +53,7 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 
 				// Validate Turnstile token
 				span.addEvent("sms_verification.turnstile_validation_start");
-				const clientIP = getClientIP(request.headers);
+				const clientIP = getClientIP(request);
 				const turnstileResult = await validateTurnstile(turnstileToken, {
 					remoteip: clientIP,
 					expectedAction: "sms-verification"
