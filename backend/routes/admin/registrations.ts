@@ -10,7 +10,7 @@ import { adminRegistrationSchemas, registrationSchemas } from "#schemas";
 import { extractSpreadsheetId, getServiceAccountEmail, resetSheetsSyncBackoff, spreadsheetUrl, syncRegistrationsToSheet } from "#utils/google-sheets";
 import { buildRegistrationExportTable, type ExportTable } from "#utils/registration-export";
 import { parseJsonObject } from "#utils/json";
-import { holdsSeat, lockRegistrationStatus } from "#utils/registration-hold";
+import { changeSeatCounts, holdsSeat, lockRegistrationSeat } from "#utils/registration-hold";
 import { createPagination, notFoundResponse, serverErrorResponse, successPaginatedResponse, successResponse, validationErrorResponse } from "#utils/response";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { LocalizedTextSchema, RegistrationStatusSchema, type AdminRegistration, type GoogleSheetsSettings } from "@sitcontix/types";
@@ -337,8 +337,8 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 
 				/** @type {Registration} */
 				const registration = await prisma.$transaction(async tx => {
-					const currentStatus = await lockRegistrationStatus(tx, id);
-					if (currentStatus === null) return null;
+					const current = await lockRegistrationSeat(tx, id);
+					if (!current) return null;
 
 					const updated = await tx.registration.update({
 						where: { id },
@@ -372,12 +372,10 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 						}
 					});
 
-					// Keep the ticket stock in step when the edit takes or gives back a seat.
-					// Admins may reactivate a registration on a sold-out ticket, so stock is not checked here.
-					const seatChange = Number(holdsSeat(updated.status)) - Number(holdsSeat(currentStatus));
-					if (seatChange !== 0) {
-						await tx.ticket.update({ where: { id: updated.ticketId }, data: { soldCount: { increment: seatChange } } });
-					}
+					// Admins may reactivate a registration on a sold-out ticket, or one whose invitation code is used up
+					// or disabled, so neither is checked here.
+					const seatChange = Number(holdsSeat(updated.status)) - Number(holdsSeat(current.status));
+					await changeSeatCounts(tx, current, seatChange);
 
 					return updated;
 				});
@@ -557,15 +555,13 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 
 				span.addEvent("database.transaction.delete");
 				const deleted = await prisma.$transaction(async tx => {
-					const currentStatus = await lockRegistrationStatus(tx, id);
-					if (currentStatus === null) return false;
+					const current = await lockRegistrationSeat(tx, id);
+					if (!current) return false;
 
 					await tx.registration.delete({ where: { id } });
 
 					// A cancelled registration already gave its seat back
-					if (holdsSeat(currentStatus)) {
-						await tx.ticket.update({ where: { id: registration.ticketId }, data: { soldCount: { decrement: 1 } } });
-					}
+					if (holdsSeat(current.status)) await changeSeatCounts(tx, current, -1);
 
 					return true;
 				});
