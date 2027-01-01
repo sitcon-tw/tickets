@@ -96,23 +96,20 @@ void test("deleting a registration keeps the code, its owner and its referrals",
 });
 
 void test("staff pages, the export and the recipient filter accept codes without a registration", async () => {
-	// The staff pages list the best codes of all events, so leave only this one
-	await prisma.referral.deleteMany();
 	const [owner, event] = [await createTestUser({ name: "No Ticket" }), await createTestEvent()];
 	const referral = await getOrCreateReferral(owner.id, event.id);
 	assert.equal(referral.registrationId, null);
 	await registerWithCode(referral, event);
 	await registerWithCode(referral, event);
-	const expected = { id: referral.id, code: referral.code, email: owner.email, name: "No Ticket", referralCount: 2 };
 
-	const overview = await request(adminApp, admin, "GET", "/referrals/overview");
-	assert.deepEqual(overview.data.topReferrers, [expected]);
-	const leaderboard = await request(adminApp, admin, "GET", "/referrals/leaderboard?limit=100");
-	assert.partialDeepStrictEqual(leaderboard.data, [expected]);
-	const qualified = await request(adminApp, admin, "GET", "/referrals/qualified?minReferrals=2");
-	assert.partialDeepStrictEqual(qualified.data, [expected]);
-	const draw = await request(adminApp, admin, "POST", "/referrals/draw", { minReferrals: 2, drawCount: 1 });
-	assert.partialDeepStrictEqual(draw.data.drawResults, [expected]);
+	// The referrals count, but without a ticket their owner is not in any list
+	const overview = await request(adminApp, admin, "GET", `/referrals/overview?eventId=${event.id}`);
+	assert.partialDeepStrictEqual(overview.data, { totalReferrals: 2, uniqueReferrers: 1, topReferrers: [] });
+	const leaderboard = await request(adminApp, admin, "GET", `/referrals/leaderboard?eventId=${event.id}&limit=100`);
+	assert.deepEqual(leaderboard.data, []);
+	const qualified = await request(adminApp, admin, "GET", `/referrals/qualified?eventId=${event.id}&minReferrals=2`);
+	assert.deepEqual(qualified.data, []);
+	assert.equal((await request(adminApp, admin, "POST", "/referrals/draw", { eventId: event.id, minReferrals: 2, drawCount: 1 })).status, 422);
 	assert.equal((await request(adminApp, admin, "GET", "/referrals/stats")).status, 200);
 
 	const list = await request(adminApp, admin, "GET", `/registrations?eventId=${event.id}`);

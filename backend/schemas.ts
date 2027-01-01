@@ -659,92 +659,16 @@ export const ReferralQualifiedQuerySchema = z.object({
 	minReferrals: z.coerce.number().int().min(1).default(1).describe("最小推薦人數")
 });
 
-export const ReferralDrawBodySchema = z.object({
-	minReferrals: z.coerce.number().int().min(1).default(1).describe("最小推薦人數"),
-	drawCount: z.coerce.number().int().min(1).default(1).describe("抽選人數"),
-	seed: z.string().optional().describe("種子")
-});
-
 export const ReferralStatsQuerySchema = z.object({
 	startDate: z.string().optional().describe("開始日期"),
 	endDate: z.string().optional().describe("結束日期")
 });
 
 // Admin Referrals Response Schemas
-export const ReferralOverviewResponseSchema = z.object({
-	success: z.literal(true),
-	message: z.string(),
-	data: z.object({
-		totalReferrals: z.number().int(),
-		uniqueReferrers: z.number().int(),
-		conversionRate: z.number(),
-		topReferrers: z.array(
-			z.object({
-				id: z.string(),
-				code: z.string(),
-				email: z.string(),
-				name: z.string(),
-				referralCount: z.number().int()
-			})
-		)
-	})
-});
-
-export const ReferralLeaderboardResponseSchema = z.object({
-	success: z.literal(true),
-	message: z.string(),
-	data: z.array(
-		z.object({
-			rank: z.number().int(),
-			id: z.string(),
-			code: z.string(),
-			email: z.string(),
-			name: z.string(),
-			referralCount: z.number().int(),
-			createdAt: z.coerce.date()
-		})
-	)
-});
-
 export const ReferralTreeResponseSchema = z.object({
 	success: z.literal(true),
 	message: z.string(),
 	data: ReferralTreeNodeSchema
-});
-
-export const ReferralQualifiedResponseSchema = z.object({
-	success: z.literal(true),
-	message: z.string(),
-	data: z.array(
-		z.object({
-			id: z.string(),
-			code: z.string(),
-			email: z.string(),
-			name: z.string(),
-			referralCount: z.number().int(),
-			createdAt: z.coerce.date()
-		})
-	)
-});
-
-export const ReferralDrawResponseSchema = z.object({
-	success: z.literal(true),
-	message: z.string(),
-	data: z.object({
-		drawResults: z.array(
-			z.object({
-				rank: z.number().int(),
-				id: z.string(),
-				code: z.string(),
-				email: z.string(),
-				name: z.string(),
-				referralCount: z.number().int()
-			})
-		),
-		drawCount: z.number().int(),
-		eligibleCount: z.number().int(),
-		seed: z.string()
-	})
 });
 
 export const ReferralStatsResponseSchema = z.object({
@@ -1896,23 +1820,6 @@ export const publicInvitationCodeSchemas = {
 // ----------------------------------------------------------------------------
 
 export const adminReferralSchemas = {
-	getReferralOverview: {
-		description: "推薦機制總覽統計",
-		tags: ["admin/referrals"],
-		response: {
-			200: ReferralOverviewResponseSchema,
-			500: ErrorResponseSchema
-		}
-	},
-	getReferralLeaderboard: {
-		description: "推薦排行榜",
-		tags: ["admin/referrals"],
-		querystring: PaginationQuerySchemaExtended,
-		response: {
-			200: ReferralLeaderboardResponseSchema,
-			500: ErrorResponseSchema
-		}
-	},
 	getReferralTree: {
 		description: "獲取推薦擴譜圖數據",
 		tags: ["admin/referrals"],
@@ -1920,35 +1827,6 @@ export const adminReferralSchemas = {
 		response: {
 			200: ReferralTreeResponseSchema,
 			404: ErrorResponseSchema,
-			500: ErrorResponseSchema
-		}
-	},
-	getQualifiedReferrers: {
-		description: "獲取達標推薦者名單",
-		tags: ["admin/referrals"],
-		querystring: ReferralQualifiedQuerySchema,
-		response: {
-			200: ReferralQualifiedResponseSchema,
-			500: ErrorResponseSchema
-		}
-	},
-	drawReferrers: {
-		description: "從達標者中隨機抽選",
-		tags: ["admin/referrals"],
-		body: ReferralDrawBodySchema,
-		response: {
-			200: ReferralDrawResponseSchema,
-			400: ErrorResponseSchema,
-			422: ErrorResponseSchema,
-			500: ErrorResponseSchema
-		}
-	},
-	getReferralStats: {
-		description: "推薦統計報表",
-		tags: ["admin/referrals"],
-		querystring: ReferralStatsQuerySchema,
-		response: {
-			200: ReferralStatsResponseSchema,
 			500: ErrorResponseSchema
 		}
 	}
