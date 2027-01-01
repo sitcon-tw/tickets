@@ -1,0 +1,17 @@
+name: Setup
+description: Install Node.js, pnpm and the locked dependencies
+
+runs:
+  using: composite
+  steps:
+    # The pnpm version comes from packageManager in the root package.json
+    - uses: pnpm/action-setup@v6
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 26.12.1 # keep in sync with Dockerfile.backend and Dockerfile.frontend
+        cache: pnpm
+    # Also builds types/ and generates the Prisma Client through the postinstall scripts
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+      env:
+        HUSKY: 0

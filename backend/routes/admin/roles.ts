@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 
 import prisma from "#config/database";
-import { missingPermissions, parsePermissionList, type AccessContext } from "#lib/access";
+import { exceedsActorAccess, parsePermissionList } from "#lib/access";
 import { tracer } from "#lib/tracing";
 import { requireAnyPermission, requirePermission } from "#middleware/auth";
 import type { Prisma } from "#prisma/generated/prisma/client";
@@ -28,12 +28,6 @@ const serializeRole = (role: RoleRow): Role => ({
 	createdAt: role.createdAt,
 	updatedAt: role.updatedAt
 });
-
-/** Nobody may create or edit a role that grants more than they have themselves. */
-const exceedsActorAccess = (actor: AccessContext, permissions: readonly string[], allEvents: boolean): boolean => {
-	if (actor.role === "admin") return false;
-	return missingPermissions(actor, permissions).length > 0 || (allEvents && !actor.allEvents);
-};
 
 const adminRolesRoutes: FastifyPluginAsync = async fastify => {
 	// List roles. Also available to user managers, who need the list to assign roles.

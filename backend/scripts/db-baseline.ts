@@ -30,6 +30,8 @@ const execFileAsync = promisify(execFile);
 const MIGRATIONS_DIR = "prisma/migrations";
 const PENDING_MIGRATION = "20261201000000_add_registration_check_in_token";
 const PENDING_MARKER = "checkInToken";
+/** PostgreSQL stores this default with explicit casts ('-'::text), so the diff lists it even when the column is up to date. */
+const ALWAYS_LISTED = 'ALTER TABLE "registration" ALTER COLUMN "checkInToken" SET DEFAULT ';
 
 const apply = process.argv.includes("--apply");
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
@@ -80,7 +82,7 @@ async function main(): Promise<void> {
 		process.exit(1);
 	}
 
-	const statements = sqlLines(diff.stdout);
+	const statements = sqlLines(diff.stdout).filter(line => !line.startsWith(ALWAYS_LISTED));
 	let toMark: string[];
 
 	if (statements.length === 0) {
