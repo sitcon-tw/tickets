@@ -3,6 +3,7 @@ const KOT_SMS_API_BASE = process.env.KOT_SMS_API_BASE || "https://smsapi-sitcon.
 
 import { SpanStatusCode, type Span } from "@opentelemetry/api";
 import { TwSMSResponseSchema, type Locale, type SMSSendOptions, type SMSSendResult, type TwSMSStatusResponse } from "@sitcontix/types";
+import { randomInt } from "crypto";
 import { tracer } from "./tracing";
 
 type SMSProvider = "twsms" | "kot";
@@ -213,7 +214,7 @@ export async function querySMSStatus(phoneNumber: string, msgid: string): Promis
 }
 
 export function generateVerificationCode(): string {
-	return Math.floor(100000 + Math.random() * 900000).toString();
+	return randomInt(100000, 1000000).toString();
 }
 
 export async function sendVerificationCode(phoneNumber: string, code: string, locale: Locale = "zh-Hant"): Promise<SMSSendResult> {
