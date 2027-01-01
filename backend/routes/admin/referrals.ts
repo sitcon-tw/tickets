@@ -13,6 +13,17 @@ import { notFoundResponse, serverErrorResponse, successResponse, validationError
 
 const componentLogger = logger.child({ component: "admin/referrals" });
 
+const ownerSelect = {
+	user: { select: { name: true, email: true } },
+	registration: { select: { email: true, user: { select: { name: true } } } }
+} satisfies Prisma.ReferralInclude;
+
+/** Name and email of a code's owner. The registration is gone when staff deleted it; codes from an older backend have no user. */
+const ownerInfo = ({ user, registration }: Prisma.ReferralGetPayload<{ include: typeof ownerSelect }>) => ({
+	email: registration?.email ?? user?.email ?? "",
+	name: (registration?.user ?? user)?.name || "Unknown"
+});
+
 const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	// 推薦機制總覽統計
 	fastify.withTypeProvider<ZodTypeProvider>().get(
@@ -42,14 +53,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 				const topReferrers = await prisma.referral.findMany({
 					where: { isActive: true },
 					include: {
-						registration: {
-							select: {
-								email: true,
-								user: {
-									select: { name: true }
-								}
-							}
-						},
+						...ownerSelect,
 						_count: {
 							select: { referredUsers: true }
 						}
@@ -72,8 +76,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 					topReferrers: topReferrers.map(r => ({
 						id: r.id,
 						code: r.code,
-						email: r.registration.email,
-						name: r.registration.user.name || "Unknown",
+						...ownerInfo(r),
 						referralCount: r._count.referredUsers
 					}))
 				});
@@ -114,14 +117,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 				const leaderboard = await prisma.referral.findMany({
 					where: { isActive: true },
 					include: {
-						registration: {
-							select: {
-								email: true,
-								user: {
-									select: { name: true }
-								}
-							}
-						},
+						...ownerSelect,
 						_count: {
 							select: { referredUsers: true }
 						}
@@ -141,8 +137,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 					rank: index + 1,
 					id: r.id,
 					code: r.code,
-					email: r.registration.email,
-					name: r.registration.user.name || "Unknown",
+					...ownerInfo(r),
 					referralCount: r._count.referredUsers,
 					createdAt: r.createdAt
 				}));
@@ -288,14 +283,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 						}
 					},
 					include: {
-						registration: {
-							select: {
-								email: true,
-								user: {
-									select: { name: true }
-								}
-							}
-						},
+						...ownerSelect,
 						_count: {
 							select: { referredUsers: true }
 						}
@@ -312,8 +300,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 				const formattedList = filtered.map(r => ({
 					id: r.id,
 					code: r.code,
-					email: r.registration.email,
-					name: r.registration.user.name || "Unknown",
+					...ownerInfo(r),
 					referralCount: r._count.referredUsers,
 					createdAt: r.createdAt
 				}));
@@ -368,14 +355,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 						}
 					},
 					include: {
-						registration: {
-							select: {
-								email: true,
-								user: {
-									select: { name: true }
-								}
-							}
-						},
+						...ownerSelect,
 						_count: {
 							select: { referredUsers: true }
 						}
@@ -416,8 +396,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 					rank: index + 1,
 					id: r.id,
 					code: r.code,
-					email: r.registration.email,
-					name: r.registration.user.name || "Unknown",
+					...ownerInfo(r),
 					referralCount: r._count.referredUsers
 				}));
 
@@ -470,15 +449,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 					},
 					include: {
 						referral: {
-							include: {
-								registration: {
-									select: {
-										user: {
-											select: { name: true }
-										}
-									}
-								}
-							}
+							include: ownerSelect
 						}
 					}
 				});
@@ -524,7 +495,7 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 				const referralCounts: Record<string, number> = {};
 				referralUsages.forEach(usage => {
 					const code = usage.referral.code;
-					const name = usage.referral.registration.user.name || "Unknown";
+					const { name } = ownerInfo(usage.referral);
 					const key = `${name} (${code})`;
 					referralCounts[key] = (referralCounts[key] || 0) + 1;
 				});

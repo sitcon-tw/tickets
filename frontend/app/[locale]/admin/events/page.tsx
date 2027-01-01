@@ -136,7 +136,7 @@ export default function EventsPage() {
 		tabFilled: { "zh-Hant": "已填寫活動名稱", en: "Event name filled in" },
 		fixErrors: { "zh-Hant": "有 {count} 個欄位需要修正，請檢查下列分頁：", en: "{count} field(s) need attention. Please check these tabs:" },
 		fixErrorsToast: { "zh-Hant": "尚有欄位未正確填寫，請檢查標示的分頁", en: "Some fields need attention. Check the highlighted tabs." },
-		nameRequired: { "zh-Hant": "請填寫英文活動名稱", en: "Please enter the English event name" },
+		nameRequired: { "zh-Hant": "請填寫繁體中文活動名稱", en: "Please enter the Traditional Chinese event name" },
 		slugInvalid: {
 			"zh-Hant": "僅可使用小寫字母、數字和連字號（例如：sitcon-2026）",
 			en: "Only lowercase letters, numbers, and hyphens (e.g., sitcon-2026)"

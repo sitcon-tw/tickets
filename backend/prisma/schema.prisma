@@ -34,6 +34,8 @@ model User {
   emailCampaigns EmailCampaign[]
   registrations Registration[]
   smsVerifications SmsVerification[]
+  referrals     Referral[]
+  referralSources ReferralSource[]
 
   @@unique([email])
   @@map("user")
@@ -130,6 +132,7 @@ model Event {
   startDate   DateTime
   endDate     DateTime
   editDeadline DateTime? // Deadline for users to edit registration form (must be before startDate)
+  preRegistrationStart DateTime? // From this time on, signed-in users can get their referral code before tickets go on sale; null = only once tickets are on sale
   ogImage     String?
   favicon     String?  // Icon shown in the browser tab on the event pages; null = site default
   landingPage String?  // JSON content
@@ -151,6 +154,7 @@ model Event {
   registrations Registration[]
   referrals     Referral[]
   referralUsage ReferralUsage[]
+  referralSources ReferralSource[]
   formFields    EventFormFields[]
   webhook       WebhookEndpoint?
   sponsors      Sponsor[]
@@ -244,20 +248,48 @@ model Registration {
 }
 
 
+// A person's referral code for an event. It belongs to the user, not to a ticket, so cancelling or deleting
+// a registration never changes it. See backend/utils/referral.ts for how codes are chosen and counted.
 model Referral {
   id              String   @id @default(cuid())
   code            String   @unique
-  registrationId  String   @unique
+  // Null only on codes created by a backend from before 20270102; their owner is then the registration's user
+  userId          String?
+  // "{eventId}:{userId}" on the one code shown to its owner, null on the other (older) codes the same person may have
+  primaryKey      String?  @unique
+  // The owner's ticket, if any. Kept so that a backend from before 20270102 can still find the code
+  registrationId  String?  @unique
   eventId         String
   isActive        Boolean  @default(true)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   
-  registration    Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  user            User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  registration    Registration? @relation(fields: [registrationId], references: [id], onDelete: SetNull)
   event           Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
   referredUsers   ReferralUsage[]
+  sources         ReferralSource[]
   
+  @@index([eventId, userId])
   @@map("referral")
+}
+
+// Which code an account came from, per event. Saved before the person registers, so it also works on another device
+model ReferralSource {
+  id          String   @id @default(cuid())
+  userId      String
+  eventId     String
+  referralId  String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event       Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  referral    Referral @relation(fields: [referralId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventId])
+  @@index([referralId])
+  @@map("referral_source")
 }
 
 model ReferralUsage {

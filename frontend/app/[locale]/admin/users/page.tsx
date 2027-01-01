@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { adminEventsAPI, adminRolesAPI, adminUsersAPI, authAPI } from "@/lib/api/endpoints";
+import { getLocalizedText } from "@/lib/utils/localization";
 import { formatDateTime } from "@/lib/utils/timezone";
 import type { Event, Role, User, UserRole } from "@sitcontix/types";
 import { RefreshCw, Users } from "lucide-react";
@@ -610,7 +611,7 @@ export default function UsersPage() {
 											events.map(event => (
 												<Label key={event.id} htmlFor={`event-${event.id}`} className="flex cursor-pointer items-center gap-3 border-b p-3 font-normal last:border-b-0 hover:bg-muted/50">
 													<Checkbox id={`event-${event.id}`} checked={selectedEventIds.includes(event.id)} onCheckedChange={() => dispatchUsersUi({ type: "toggleEvent", eventId: event.id })} />
-													<span className="leading-snug">{event.name[locale] || event.name.en || Object.values(event.name)[0]}</span>
+													<span className="leading-snug">{getLocalizedText(event.name, locale)}</span>
 												</Label>
 											))
 										)}

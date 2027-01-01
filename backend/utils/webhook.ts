@@ -20,6 +20,7 @@ import {
 	type WebhookPayload,
 	type WebhookRegistrationCancelledNotification,
 	type WebhookRegistrationConfirmedNotification,
+	type WebhookResendResponse,
 	type WebhookTestResponse,
 	type WebhookTicketInfo
 } from "@sitcontix/types";
@@ -38,6 +39,7 @@ const OBSERVATION_PERIOD_MS = 20 * 60 * 1000; // 20 minutes
 const MAX_CONSECUTIVE_FAILURE_PERIODS = 3; // Auto-disable after 3 consecutive 20-min failure periods
 const REQUEST_TIMEOUT_MS = 30 * 1000; // 30 seconds timeout
 const MAX_RESPONSE_BODY_LENGTH = 1000; // Truncate response body
+const RESEND_BATCH_SIZE = 10; // Registrations sent in parallel per resend request
 
 /**
  * Test webhook endpoint connectivity
@@ -275,8 +277,9 @@ async function sendWebhookRequest(
 /**
  * Dispatch webhook for an event
  * This is the main entry point for sending webhooks
+ * @returns whether the endpoint accepted the notification (false when nothing was sent)
  */
-export async function dispatchWebhook(eventId: string, eventType: WebhookEventType, notification: WebhookNotification): Promise<void> {
+export async function dispatchWebhook(eventId: string, eventType: WebhookEventType, notification: WebhookNotification): Promise<boolean> {
 	try {
 		// Find webhook endpoint for this event
 		const webhook = await prisma.webhookEndpoint.findUnique({
@@ -285,12 +288,12 @@ export async function dispatchWebhook(eventId: string, eventType: WebhookEventTy
 
 		// No webhook configured or not active
 		if (!webhook || !webhook.isActive) {
-			return;
+			return false;
 		}
 
 		// Check if this event type is subscribed
 		if (!webhook.eventTypes.includes(eventType)) {
-			return;
+			return false;
 		}
 
 		const payload: WebhookPayload = {
@@ -349,9 +352,47 @@ export async function dispatchWebhook(eventId: string, eventType: WebhookEventTy
 			// Update failure tracking for auto-disable
 			await updateFailureTracking(webhook.id);
 		}
+
+		return result.success;
 	} catch (error) {
 		componentLogger.error({ error }, "Error dispatching webhook");
+		return false;
 	}
+}
+
+/**
+ * Send registration_confirmed again for one batch of an event's confirmed registrations,
+ * e.g. after the receiving system was switched to a new OPass event.
+ * Each batch is read right before sending, so registrations cancelled meanwhile are left out.
+ */
+export async function resendConfirmedRegistrations(eventId: string, cursor?: string): Promise<WebhookResendResponse> {
+	const where = { eventId, status: "confirmed" };
+
+	const [total, rows] = await Promise.all([
+		prisma.registration.count({ where }),
+		prisma.registration.findMany({
+			where: { ...where, ...(cursor && { id: { gt: cursor } }) },
+			include: {
+				event: { select: { name: true, slug: true } },
+				ticket: { select: { id: true, name: true, price: true } }
+			},
+			orderBy: { id: "asc" },
+			take: RESEND_BATCH_SIZE + 1
+		})
+	]);
+
+	const batch = rows.slice(0, RESEND_BATCH_SIZE);
+	const results = await Promise.all(
+		batch.map(registration => dispatchWebhook(eventId, "registration_confirmed", buildRegistrationConfirmedNotification(registration.event, registration, registration.ticket)))
+	);
+	const sent = results.filter(Boolean).length;
+
+	return {
+		sent,
+		failed: batch.length - sent,
+		total,
+		nextCursor: rows.length > RESEND_BATCH_SIZE ? (batch.at(-1)?.id ?? null) : null
+	};
 }
 
 /**

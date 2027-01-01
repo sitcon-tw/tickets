@@ -21,7 +21,7 @@ import { FieldList } from "./FieldList";
 import { FormPreview } from "./FormPreview";
 import { useMediaQuery, useUnsavedChangesGuard } from "./hooks";
 import { formsReducer, initialFormsState, remapFilters, snapshotQuestions } from "./state";
-import { COPY_SUFFIX, NEW_FIELD_NAMES, useFormsTranslations } from "./translations";
+import { COPY_SUFFIX, NEW_FIELD_NAME, useFormsTranslations } from "./translations";
 import {
 	buildFieldData,
 	copyFieldsToQuestions,
@@ -154,7 +154,7 @@ export default function FormsPage() {
 	}
 
 	function addQuestion() {
-		const question = createBlankQuestion(questions, NEW_FIELD_NAMES);
+		const question = createBlankQuestion(questions, NEW_FIELD_NAME);
 		dispatch({ type: "insertQuestion", question, index: questions.length });
 		if (!isWide) setEditorOpen(true);
 		revealRow(question.id);

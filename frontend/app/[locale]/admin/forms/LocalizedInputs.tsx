@@ -46,7 +46,7 @@ export function LocalizedInputs({ id, label, values, onChange, placeholders, mul
 					value: values[lang.key],
 					placeholder: placeholders?.[lang.key],
 					"aria-label": `${label} (${lang.label})`,
-					"aria-invalid": invalid && lang.key === "en" ? true : undefined,
+					"aria-invalid": invalid && lang.key === "zh-Hant" ? true : undefined,
 					onChange: (e: { target: { value: string } }) => onChange(lang.key, e.target.value)
 				};
 				return (

@@ -1,5 +1,6 @@
 import prisma from "#config/database";
 import { eventRefWhere } from "#utils/event-ref";
+import { getEventSaleStatus } from "#utils/event-sale";
 import type { Prisma } from "#prisma/generated/prisma/client";
 import { tracer } from "#lib/tracing";
 import { eventSchemas, eventStatsResponse, eventTicketsResponse, publicEventSchemas, publicEventsListResponse } from "#schemas";
@@ -18,10 +19,7 @@ const publicEventsRoutes: FastifyPluginAsync = async fastify => {
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/events/:id/info",
 		{
-			schema: {
-				...eventSchemas.getEvent,
-				description: "獲取活動公開資訊"
-			}
+			schema: publicEventSchemas.getEventInfo
 		},
 		async (request, reply) => {
 			const span = tracer.startSpan("route.public.events.get_info");
@@ -52,9 +50,12 @@ const publicEventsRoutes: FastifyPluginAsync = async fastify => {
 						useOpass: true,
 						opassEventId: true,
 						theme: true,
+						preRegistrationStart: true,
 						isActive: true,
 						createdAt: true,
-						updatedAt: true
+						updatedAt: true,
+						// Only for the sale status below, hidden tickets must not be sent along
+						tickets: { select: { isActive: true, hidden: true, requireInviteCode: true, saleStart: true, saleEnd: true } }
 					}
 				});
 
@@ -68,8 +69,10 @@ const publicEventsRoutes: FastifyPluginAsync = async fastify => {
 				span.setAttribute("event.id", event.id);
 				span.setAttribute("event.slug", event.slug || "");
 
+				const { tickets, ...publicEvent } = event;
 				const eventDto = {
-					...event,
+					...publicEvent,
+					...getEventSaleStatus(event, tickets, new Date()),
 					name: LocalizedTextSchema.parse(event.name),
 					description: LocalizedTextSchema.nullable().parse(event.description),
 					plainDescription: LocalizedTextSchema.nullable().parse(event.plainDescription),

@@ -251,3 +251,25 @@ export const WebhookTestResponseSchema = z.object({
 	errorMessage: z.string().optional()
 });
 export type WebhookTestResponse = z.infer<typeof WebhookTestResponseSchema>;
+
+/**
+ * Webhook resend request: sends one batch of confirmed registrations again
+ */
+export const WebhookResendRequestSchema = z.object({
+	/** `nextCursor` of the previous batch; omit to start from the first registration */
+	cursor: z.string().optional()
+});
+export type WebhookResendRequest = z.infer<typeof WebhookResendRequestSchema>;
+
+/**
+ * Webhook resend response (one batch)
+ */
+export const WebhookResendResponseSchema = z.object({
+	sent: z.number().int().min(0),
+	failed: z.number().int().min(0),
+	/** All confirmed registrations of the event, not only this batch */
+	total: z.number().int().min(0),
+	/** Pass back as `cursor` to send the next batch; null when done */
+	nextCursor: z.string().nullable()
+});
+export type WebhookResendResponse = z.infer<typeof WebhookResendResponseSchema>;
