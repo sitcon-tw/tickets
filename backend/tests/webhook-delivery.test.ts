@@ -4,12 +4,13 @@ import webhooksRoutes from "#routes/admin/webhooks";
 import { dispatchWebhook, getFailedDeliveries, processWebhookRetries, resendConfirmedRegistrations, retryFailedDelivery } from "#utils/webhook";
 import type { WebhookNotification } from "@sitcontix/types";
 import assert from "node:assert/strict";
-import type { ServerResponse } from "node:http";
-import { after, before, beforeEach, test, type TestContext } from "node:test";
-import { setImmediate } from "node:timers/promises";
+import { after, beforeEach, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { assertTestDatabase, buildTestApp, createTestUser, signInAs } from "./helpers/app";
 import { ENDPOINT_HOST, resolveHost, startEndpoint, treatLoopbackAsPublic } from "./helpers/webhook-endpoint";
+import type { ServerResponse } from "node:http";
+import type { TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 const MINUTE_MS = 60 * 1000;
 const NOT_PUBLIC_MESSAGE = "端點的主機名稱無法解析到公開的 IP 位址，請確認網址";
@@ -24,7 +25,7 @@ const notification: WebhookNotification = {
 
 let event: Event;
 
-before(() => assertTestDatabase());
+assertTestDatabase();
 
 beforeEach(async () => {
 	await prisma.event.deleteMany();
