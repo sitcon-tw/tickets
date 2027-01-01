@@ -1,5 +1,5 @@
-import { toDateTimeLocalString } from "@/lib/utils/timezone";
-import { isEventThemeId, type Event, type EventThemeId } from "@sitcontix/types";
+import { fromDateTimeLocalString, toDateTimeLocalString } from "@/lib/utils/timezone";
+import { isEventThemeId, type Event, type EventThemeId, type Ticket } from "@sitcontix/types";
 
 export type EventTab = "info" | "en" | "zh-Hant";
 export type EventLanguage = "en" | "zh-Hant";
@@ -15,6 +15,7 @@ export type EventFormTextField =
 	| "locationTextZhHant"
 	| "eventStartTime"
 	| "eventEndTime"
+	| "preRegistrationStart"
 	| "editDeadline"
 	| "mapLink"
 	| "slug"
@@ -69,6 +70,7 @@ export const initialEventFormState: EventFormState = {
 	locationTextZhHant: "",
 	eventStartTime: "",
 	eventEndTime: "",
+	preRegistrationStart: "",
 	editDeadline: "",
 	mapLink: "",
 	slug: "",
@@ -113,6 +115,7 @@ export function formStateFromEvent(event: Event | null): EventFormState {
 		slug: event.slug || "",
 		eventStartTime: event.startDate ? toDateTimeLocalString(event.startDate) : "",
 		eventEndTime: event.endDate ? toDateTimeLocalString(event.endDate) : "",
+		preRegistrationStart: event.preRegistrationStart ? toDateTimeLocalString(event.preRegistrationStart) : "",
 		editDeadline: event.editDeadline ? toDateTimeLocalString(event.editDeadline) : "",
 		ogImage: event.ogImage || "",
 		favicon: event.favicon || "",
@@ -167,6 +170,7 @@ export const fieldTab: Record<EventFormTextField, EventTab> = {
 	locationTextZhHant: "zh-Hant",
 	eventStartTime: "info",
 	eventEndTime: "info",
+	preRegistrationStart: "info",
 	editDeadline: "info",
 	mapLink: "info",
 	slug: "info",
@@ -183,6 +187,7 @@ export type ValidationMessages = {
 	endRequired: string;
 	endBeforeStart: string;
 	deadlineAfterStart: string;
+	preRegistrationAfterStart: string;
 };
 
 function isHttpUrl(value: string) {
@@ -211,8 +216,22 @@ export function validateEventForm(form: EventFormState, messages: ValidationMess
 	// "yyyy-MM-ddTHH:mm" strings compare correctly as text
 	if (form.eventStartTime && form.eventEndTime && form.eventStartTime >= form.eventEndTime) errors.eventEndTime = messages.endBeforeStart;
 	if (form.editDeadline && form.eventStartTime && form.editDeadline >= form.eventStartTime) errors.editDeadline = messages.deadlineAfterStart;
+	if (form.preRegistrationStart && form.eventStartTime && form.preRegistrationStart >= form.eventStartTime) errors.preRegistrationStart = messages.preRegistrationAfterStart;
 
 	return errors;
+}
+
+/**
+ * The first ticket that goes on sale no later than the pre-registration time, which then has no effect: once tickets are
+ * on sale, people can get their referral code anyway. Null when the time is useful or not set. Invited, hidden and
+ * inactive tickets don't count, like in the backend's `getEventSaleStatus`.
+ */
+export function ticketOnSaleBeforePreRegistration(preRegistrationStart: string, tickets: Ticket[]): Ticket | null {
+	if (!preRegistrationStart) return null;
+	// A ticket without a start time is already on sale
+	const startOf = (ticket: Ticket) => ticket.saleStart?.getTime() ?? 0;
+	const [first] = tickets.filter(ticket => ticket.isActive !== false && !ticket.hidden && !ticket.requireInviteCode).sort((a, b) => startOf(a) - startOf(b));
+	return first && startOf(first) <= fromDateTimeLocalString(preRegistrationStart).getTime() ? first : null;
 }
 
 /** Order used to pick the first tab that contains an error. */

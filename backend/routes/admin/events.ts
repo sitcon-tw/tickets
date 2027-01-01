@@ -12,6 +12,8 @@ import { conflictResponse, notFoundResponse, successResponse, validationErrorRes
 import { sanitizeObject } from "#utils/sanitize";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 
+const PRE_REGISTRATION_AFTER_START = "提前註冊開始時間必須早於活動開始時間";
+
 const isSlugConflict = (error: unknown) => isUniqueConstraintError(error, "slug");
 
 /** Map an event row to the API shape, validating the localized JSON columns */
@@ -26,6 +28,7 @@ const toEvent = (row: EventRow): Event => ({
 	startDate: row.startDate,
 	endDate: row.endDate,
 	editDeadline: row.editDeadline,
+	preRegistrationStart: row.preRegistrationStart,
 	ogImage: row.ogImage,
 	favicon: row.favicon,
 	landingPage: row.landingPage,
@@ -54,7 +57,8 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 				const rawBody = request.body;
 
 				const sanitizedBody = sanitizeObject(rawBody, true);
-				const { name, description, plainDescription, startDate, endDate, editDeadline, locationText, mapLink, ogImage, favicon, hideEvent, useOpass, opassEventId, theme } = sanitizedBody;
+				const { name, description, plainDescription, startDate, endDate, editDeadline, preRegistrationStart, locationText, mapLink, ogImage, favicon, hideEvent, useOpass, opassEventId, theme } =
+					sanitizedBody;
 				const slug = sanitizedBody.slug || null;
 
 				const start = new Date(startDate);
@@ -83,6 +87,11 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 					}
 				}
 
+				if (preRegistrationStart && preRegistrationStart >= start) {
+					const { response, statusCode } = validationErrorResponse(PRE_REGISTRATION_AFTER_START);
+					return reply.code(statusCode).send(response);
+				}
+
 				if (slug && (await prisma.event.findUnique({ where: { slug }, select: { id: true } }))) {
 					const { response, statusCode } = conflictResponse("此網址代稱已被其他活動使用");
 					return reply.code(statusCode).send(response);
@@ -99,6 +108,7 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 						startDate: start,
 						endDate: end,
 						editDeadline: editDeadlineDate,
+						preRegistrationStart,
 						locationText,
 						mapLink,
 						ogImage,
@@ -267,6 +277,13 @@ const adminEventsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 							return reply.code(statusCode).send(response);
 						}
 					}
+				}
+
+				// Also when only the start of the event moves
+				const preRegistrationStart = updateData.preRegistrationStart === undefined ? existingEvent.preRegistrationStart : updateData.preRegistrationStart;
+				if (preRegistrationStart && preRegistrationStart >= (updateData.startDate ?? existingEvent.startDate)) {
+					const { response, statusCode } = validationErrorResponse(PRE_REGISTRATION_AFTER_START);
+					return reply.code(statusCode).send(response);
 				}
 
 				// "" clears the slug; the unique index treats "" as a real value, so store null instead
