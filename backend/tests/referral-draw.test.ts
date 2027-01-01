@@ -13,6 +13,15 @@ void test("the result is the documented one", () => {
 	assert.deepEqual(draw(people(12), 5, "🎉"), ["user-02", "user-01", "user-10", "user-03", "user-07"]);
 });
 
+void test("ids are sorted by character code, so uppercase comes before lowercase", () => {
+	// Real user ids mix both. Sorting them by language rules instead would change who is drawn.
+	const candidates = ["bQ7", "Bq7", "aZ0", "AZ0", "az0", "0Zz", "9aA", "zA1", "Za1", "ZA1"].map(userId => ({ userId }));
+
+	// Also computed with the separate implementation
+	assert.deepEqual(draw(candidates, 10, "SITCON 2027"), ["aZ0", "ZA1", "bQ7", "0Zz", "AZ0", "9aA", "zA1", "Za1", "Bq7", "az0"]);
+	assert.deepEqual(draw(candidates, 4, "abc"), ["Bq7", "Za1", "AZ0", "aZ0"]);
+});
+
 void test("the order of the candidates doesn't matter and they are left as they were", () => {
 	const candidates = people(30);
 	const expected = draw(candidates, 30, "seed");
