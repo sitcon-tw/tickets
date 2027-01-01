@@ -14,6 +14,7 @@
 		"postinstall": "prisma generate",
 		"lint": "oxlint --type-aware",
 		"start": "tsx scripts/db-init.ts && tsx -r dotenv/config --import ./instrumentation.ts app.ts",
+		"test": "tsx --test --test-concurrency=1 \"tests/**/*.test.ts\"",
 		"type-check": "tsc --noEmit"
 	},
 	"dependencies": {

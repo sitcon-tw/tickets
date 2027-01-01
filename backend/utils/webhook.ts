@@ -5,9 +5,9 @@
 
 import prisma from "#config/database";
 import type { Prisma, WebhookDelivery as WebhookDeliveryRecord } from "#prisma/generated/prisma/client";
-import { errorMessage } from "#utils/error";
 import { parseJsonObject } from "#utils/json";
 import { logger } from "#utils/logger";
+import { failureReason, postToEndpoint, WebhookRequestError } from "#utils/webhook-request";
 import {
 	LocalizedTextSchema,
 	RegistrationStatusSchema,
@@ -37,8 +37,7 @@ const MAX_RETRIES = 3;
 const RETRY_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const OBSERVATION_PERIOD_MS = 20 * 60 * 1000; // 20 minutes
 const MAX_CONSECUTIVE_FAILURE_PERIODS = 3; // Auto-disable after 3 consecutive 20-min failure periods
-const REQUEST_TIMEOUT_MS = 30 * 1000; // 30 seconds timeout
-const MAX_RESPONSE_BODY_LENGTH = 1000; // Truncate response body
+const REDIRECT_STATUS_CODES = [301, 302, 303, 307, 308];
 const RESEND_BATCH_SIZE = 10; // Registrations sent in parallel per resend request
 
 /**
@@ -94,44 +93,7 @@ export async function testWebhookEndpoint(url: string, authHeaderName?: string, 
 		]
 	};
 
-	try {
-		const headers: Record<string, string> = {
-			"Content-Type": "application/json",
-			"User-Agent": "SITCONTIX-Webhook/1.0"
-		};
-
-		if (authHeaderName && authHeaderValue) {
-			headers[authHeaderName] = authHeaderValue;
-		}
-
-		const controller = new AbortController();
-		const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-		const response = await fetch(url, {
-			method: "POST",
-			headers,
-			body: JSON.stringify(testPayload),
-			signal: controller.signal
-		});
-
-		clearTimeout(timeoutId);
-
-		const responseBody = await response.text();
-		const truncatedBody = responseBody.length > MAX_RESPONSE_BODY_LENGTH ? responseBody.substring(0, MAX_RESPONSE_BODY_LENGTH) + "..." : responseBody;
-
-		return {
-			success: response.status === 200,
-			statusCode: response.status,
-			responseBody: truncatedBody,
-			errorMessage: response.status !== 200 ? `HTTP ${response.status}: ${response.statusText}` : undefined
-		};
-	} catch (error) {
-		const message = errorMessage(error);
-		return {
-			success: false,
-			errorMessage: message.includes("abort") ? "Request timeout" : message
-		};
-	}
+	return sendWebhookRequest(url, testPayload, authHeaderName, authHeaderValue);
 }
 
 /** Stored localized names are Prisma Json; anything that is not a locale → text record becomes `{}` */
@@ -225,15 +187,17 @@ export function buildRegistrationCancelledNotification(
 	};
 }
 
+/** Why a response does not count as delivered, or undefined when it does */
+const statusErrorMessage = (statusCode: number, statusText: string): string | undefined => {
+	if (statusCode === 200) return undefined;
+	if (REDIRECT_STATUS_CODES.includes(statusCode)) return `端點回應轉址（${statusCode}），請直接填寫最終網址`;
+	return `HTTP ${statusCode}: ${statusText}`;
+};
+
 /**
- * Send webhook notification
+ * Send a webhook request. Used for test requests as well, so a test behaves like a real delivery.
  */
-async function sendWebhookRequest(
-	url: string,
-	payload: WebhookPayload,
-	authHeaderName?: string | null,
-	authHeaderValue?: string | null
-): Promise<{ success: boolean; statusCode?: number; responseBody?: string; errorMessage?: string }> {
+async function sendWebhookRequest(url: string, payload: WebhookPayload, authHeaderName?: string | null, authHeaderValue?: string | null): Promise<WebhookTestResponse> {
 	try {
 		const headers: Record<string, string> = {
 			"Content-Type": "application/json",
@@ -244,32 +208,19 @@ async function sendWebhookRequest(
 			headers[authHeaderName] = authHeaderValue;
 		}
 
-		const controller = new AbortController();
-		const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-		const response = await fetch(url, {
-			method: "POST",
-			headers,
-			body: JSON.stringify(payload),
-			signal: controller.signal
-		});
-
-		clearTimeout(timeoutId);
-
-		const responseBody = await response.text();
-		const truncatedBody = responseBody.length > MAX_RESPONSE_BODY_LENGTH ? responseBody.substring(0, MAX_RESPONSE_BODY_LENGTH) + "..." : responseBody;
+		const response = await postToEndpoint(url, JSON.stringify(payload), headers);
 
 		return {
-			success: response.status === 200,
-			statusCode: response.status,
-			responseBody: truncatedBody,
-			errorMessage: response.status !== 200 ? `HTTP ${response.status}: ${response.statusText}` : undefined
+			success: response.statusCode === 200,
+			statusCode: response.statusCode,
+			responseBody: response.body,
+			errorMessage: statusErrorMessage(response.statusCode, response.statusText)
 		};
 	} catch (error) {
-		const message = errorMessage(error);
+		componentLogger.warn({ host: URL.parse(url)?.host, reason: failureReason(error) }, "Webhook request failed");
 		return {
 			success: false,
-			errorMessage: message.includes("abort") ? "Request timeout" : message
+			errorMessage: error instanceof WebhookRequestError ? error.message : "無法連線到端點，請確認網址、TLS 憑證與服務狀態"
 		};
 	}
 }
