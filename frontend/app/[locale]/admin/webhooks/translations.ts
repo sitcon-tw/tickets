@@ -150,8 +150,8 @@ export const webhookTranslations = {
 	resend: { "zh-Hant": "重新傳送現有報名", en: "Resend existing registrations" },
 	resending: { "zh-Hant": "傳送中 {done}/{total}", en: "Sending {done}/{total}" },
 	resendConfirm: {
-		"zh-Hant": "將所有已確認的報名重新傳送到 {url}。若您剛更換 OPass 活動 ID，請先確認此網址對應到新的活動。傳送期間請勿關閉此頁面。",
-		en: "This sends every confirmed registration to {url} again. If you just changed the OPass event ID, first make sure this URL belongs to the new event. Keep this page open until it finishes."
+		"zh-Hant": "將所有已確認的報名重新傳送到 {url}。若您剛更換 OPass 活動 ID，請先確認此網址對應到新的活動。傳送期間請留在此頁面，離開或關閉都會停止傳送。",
+		en: "This sends every confirmed registration to {url} again. If you just changed the OPass event ID, first make sure this URL belongs to the new event. Stay on this page until it finishes: leaving or closing it stops the resend."
 	},
 	resendConfirmLabel: { "zh-Hant": "重新傳送", en: "Resend" },
 	resendDone: { "zh-Hant": "已重新傳送 {sent} 筆報名", en: "Resent {sent} registrations" },
@@ -160,6 +160,10 @@ export const webhookTranslations = {
 	resendStopped: {
 		"zh-Hant": "已停止重新傳送：接收端未正常回應。已傳送 {sent} 筆，共 {total} 筆。",
 		en: "Resend stopped because the endpoint is not responding correctly. Sent {sent} of {total}."
+	},
+	resendLeftPage: {
+		"zh-Hant": "已離開 Webhook 設定頁面，重新傳送已停止。已傳送 {sent} 筆，共 {total} 筆。",
+		en: "Resend stopped because you left the webhook settings page. Sent {sent} of {total}."
 	},
 	resendFailed: { "zh-Hant": "重新傳送中斷，已傳送 {sent} 筆", en: "Resend was interrupted after {sent} registrations" },
 	resendDisabledHint: {
