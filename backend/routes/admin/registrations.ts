@@ -7,6 +7,7 @@ import type { Prisma } from "#prisma/generated/prisma/client";
 import { tracer } from "#lib/tracing";
 import { requireEventAccess, requireEventAccessViaEventBody, requireEventAccessViaRegistrationId, requirePermission } from "#middleware/auth";
 import { adminRegistrationSchemas, registrationSchemas } from "#schemas";
+import { referrerOf, referrerSelect } from "#utils/referrer";
 import { extractSpreadsheetId, getServiceAccountEmail, resetSheetsSyncBackoff, spreadsheetUrl, syncRegistrationsToSheet } from "#utils/google-sheets";
 import { buildRegistrationExportTable, type ExportTable } from "#utils/registration-export";
 import { parseJsonObject } from "#utils/json";
@@ -79,27 +80,7 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 								price: true
 							}
 						},
-						referral: {
-							select: {
-								id: true,
-								code: true
-							}
-						},
-						referrer: {
-							select: { id: true, email: true }
-						},
-						// Older registrations may only record the referral through its usage row
-						referralUsage: {
-							select: {
-								referral: {
-									select: {
-										registration: {
-											select: { id: true, email: true }
-										}
-									}
-								}
-							}
-						}
+						referralUsage: { select: referrerSelect }
 					},
 					orderBy: { createdAt: "desc" },
 					skip: (page - 1) * limit,
@@ -108,11 +89,24 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 
 				span.setAttribute("registrations.found", registrations.length);
 
+				span.addEvent("database.query.referrers");
+				const referrers = new Map(registrations.map(reg => [reg.id, referrerOf(reg)]));
+				const ticketHolders = await prisma.registration.findMany({
+					where: {
+						status: "confirmed",
+						eventId: { in: [...new Set(registrations.map(reg => reg.eventId))] },
+						userId: { in: [...new Set([...referrers.values()].flatMap(referrer => referrer?.userId ?? []))] }
+					},
+					select: { id: true, userId: true, eventId: true }
+				});
+				const registrationIdOf = new Map(ticketHolders.map(({ id, userId, eventId }) => [`${eventId}:${userId}`, id]));
+
 				span.addEvent("registrations.parse");
 
 				const parsedRegistrations = registrations.map((reg): AdminRegistration => {
 					const status = RegistrationStatusSchema.parse(reg.status);
-					const referrer = reg.referrer ?? reg.referralUsage[0]?.referral?.registration ?? null;
+					const referrer = referrers.get(reg.id);
+					const referrerRegistrationId = referrer && registrationIdOf.get(`${reg.eventId}:${referrer.userId}`);
 
 					return {
 						id: reg.id,
@@ -121,9 +115,9 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 						ticketId: reg.ticketId,
 						email: reg.email,
 						status,
-						// Registration id of the referrer, like everywhere else; the email is in `referrer`
-						referredBy: reg.referredBy ?? referrer?.id ?? null,
-						referrer: referrer ? { id: referrer.id, email: referrer.email } : null,
+						referredBy: referrerRegistrationId ?? null,
+						// People can refer others without having a registration themselves, but this id is required
+						referrer: referrer ? { id: referrerRegistrationId ?? referrer.userId, email: referrer.email } : null,
 						checkedIn: reg.checkedIn,
 						checkedInAt: reg.checkedInAt,
 						checkInToken: reg.checkInToken,
@@ -212,12 +206,6 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 								name: true,
 								description: true,
 								price: true
-							}
-						},
-						referral: {
-							select: {
-								id: true,
-								code: true
 							}
 						}
 					}
@@ -401,7 +389,6 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 					ticketId: registration.ticketId,
 					email: registration.email,
 					status,
-					referredBy: registration.referredBy ?? null,
 					checkedIn: registration.checkedIn,
 					checkedInAt: registration.checkedInAt,
 					formData: parseJsonObject(registration.formData, `admin registration ${registration.id}`),
