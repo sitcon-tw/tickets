@@ -6,7 +6,7 @@ import { useAlert } from "@/contexts/AlertContext";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/timezone";
 import { type WebhookEndpoint } from "@sitcontix/types";
-import { AlertTriangle, Check, Copy, ExternalLink, KeyRound, Pencil, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, Copy, ExternalLink, KeyRound, Pencil, Send, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { eventTypeLabel, type WebhookT } from "./translations";
 
@@ -65,18 +65,27 @@ export function WebhookCard({
 	webhook,
 	t,
 	isToggling,
+	isResending,
+	resendProgress,
 	onToggleActive,
+	onResend,
 	onEdit,
 	onDelete
 }: {
 	webhook: WebhookEndpoint;
 	t: WebhookT;
 	isToggling: boolean;
+	/** A resend is running, possibly for another event */
+	isResending: boolean;
+	/** Progress of the resend running for this event */
+	resendProgress: { done: number; total: number } | null;
 	onToggleActive: () => void;
+	onResend: () => void;
 	onEdit: () => void;
 	onDelete: () => void;
 }) {
 	const autoDisabled = !webhook.isActive && webhook.consecutiveFailurePeriods >= AUTO_DISABLE_PERIODS;
+	const canResend = webhook.isActive && webhook.eventTypes.includes("registration_confirmed");
 	const failing = webhook.isActive && (webhook.consecutiveFailurePeriods > 0 || !!webhook.lastFailureAt);
 
 	return (
@@ -171,6 +180,10 @@ export function WebhookCard({
 			</div>
 
 			<div className="flex flex-wrap justify-end gap-2 border-t bg-muted/20 p-4 sm:px-6">
+				<Button variant="outline" size="sm" onClick={onResend} disabled={!canResend || isResending} title={canResend ? undefined : t.resendDisabledHint}>
+					<Send className="size-4" />
+					{resendProgress ? t.resending.replace("{done}", String(resendProgress.done)).replace("{total}", String(resendProgress.total || "…")) : t.resend}
+				</Button>
 				<Button variant="outline" size="sm" onClick={onEdit}>
 					<Pencil className="size-4" />
 					{t.editWebhook}

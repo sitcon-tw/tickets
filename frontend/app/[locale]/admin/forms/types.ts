@@ -59,6 +59,19 @@ export function newOption(partial: Partial<QuestionOption> = {}): QuestionOption
 	return { id: crypto.randomUUID(), en: "", "zh-Hant": "", ...partial };
 }
 
+/** The answer stored for an option: its English label, or the Chinese one when there is none (same rule as `getOptionValue`). */
+export function optionStoredValue(option: QuestionOption): string {
+	return option.en.trim() ? option.en : option["zh-Hant"];
+}
+
+/** Ids of options sharing a label with another option in any language (an answer could then mean either of them). */
+export function duplicatedOptionIds(options: QuestionOption[]): Set<string> {
+	const labels = (option: QuestionOption) => new Set(LANGS.map(lang => option[lang.key].trim().toLowerCase()).filter(Boolean));
+	const counts = new Map<string, number>();
+	for (const option of options) for (const label of labels(option)) counts.set(label, (counts.get(label) || 0) + 1);
+	return new Set(options.filter(option => [...labels(option)].some(label => (counts.get(label) || 0) > 1)).map(option => option.id));
+}
+
 function parseOptions(field: EventFormField): QuestionOption[] {
 	return (field.options || field.values || []).map(option => newOption({ en: option["en"] || "", "zh-Hant": option["zh-Hant"] || "" }));
 }
@@ -76,7 +89,7 @@ function toLangRecord(value: LocalizedText | null | undefined): Record<LangKey, 
 export function fieldToQuestion(field: EventFormField, id: string = field.id): Question {
 	const name = field.name;
 	const description: LocalizedText = field.description ?? {};
-	const fallbackName = name["en"] || Object.values(name).find(Boolean) || "";
+	const nameEn = name["en"] || "";
 
 	const filters: FieldFilterState | undefined = field.filters
 		? {
@@ -93,8 +106,9 @@ export function fieldToQuestion(field: EventFormField, id: string = field.id): Q
 
 	return {
 		id,
-		labelEn: fallbackName,
-		labelZhHant: name["zh-Hant"] || "",
+		labelEn: nameEn,
+		// A name only in some other language still has to show up somewhere
+		labelZhHant: name["zh-Hant"] || (nameEn ? "" : Object.values(name).find(Boolean) || ""),
 		type: field.type,
 		required: field.required || false,
 		descriptionEn: description["en"] || "",
@@ -129,14 +143,14 @@ export function copyFieldsToQuestions(fields: EventFormField[]): Question[] {
 	});
 }
 
-export function createBlankQuestion(existing: Question[], defaults: { en: string; zhHant: string }): Question {
-	const names = new Set(existing.map(q => q.labelEn.trim().toLowerCase()));
+export function createBlankQuestion(existing: Question[], defaultName: string): Question {
+	const names = new Set(existing.map(q => q.labelZhHant.trim().toLowerCase()));
 	let n = existing.length + 1;
-	while (names.has(`${defaults.en} ${n}`.toLowerCase())) n++;
+	while (names.has(`${defaultName} ${n}`.toLowerCase())) n++;
 	return {
 		id: newTempId(),
-		labelEn: `${defaults.en} ${n}`,
-		labelZhHant: `${defaults.zhHant} ${n}`,
+		labelEn: "",
+		labelZhHant: `${defaultName} ${n}`,
 		type: "text",
 		required: false,
 		descriptionEn: "",
@@ -151,15 +165,15 @@ export function createBlankQuestion(existing: Question[], defaults: { en: string
 }
 
 export function duplicateQuestion(source: Question, existing: Question[], suffix: { en: string; zhHant: string }): Question {
-	const names = new Set(existing.map(q => q.labelEn.trim().toLowerCase()));
-	let en = `${source.labelEn} ${suffix.en}`;
-	let n = 2;
-	while (names.has(en.trim().toLowerCase())) en = `${source.labelEn} ${suffix.en} ${n++}`;
+	const names = new Set(existing.map(q => q.labelZhHant.trim().toLowerCase()));
+	const copyName = (label: string, labelSuffix: string, n: number) => (label ? `${label} ${labelSuffix}${n > 1 ? ` ${n}` : ""}` : "");
+	let n = 1;
+	while (source.labelZhHant && names.has(copyName(source.labelZhHant, suffix.zhHant, n).trim().toLowerCase())) n++;
 	return {
 		...structuredClone(source),
 		id: newTempId(),
-		labelEn: en,
-		labelZhHant: source.labelZhHant ? `${source.labelZhHant} ${suffix.zhHant}` : "",
+		labelEn: copyName(source.labelEn, suffix.en, n),
+		labelZhHant: copyName(source.labelZhHant, suffix.zhHant, n),
 		options: source.options.map(option => ({ ...option, id: crypto.randomUUID() }))
 	};
 }
@@ -187,13 +201,13 @@ export function buildFieldData(q: Question) {
 	const validaterMessage: LocalizedText = hasValidater && q.validater.trim() ? { ...q.validaterMessage } : {};
 	return {
 		type: q.type,
-		name: { en: q.labelEn, "zh-Hant": q.labelZhHant },
+		name: { en: q.labelEn.trim(), "zh-Hant": q.labelZhHant.trim() },
 		description: { en: q.descriptionEn, "zh-Hant": q.descriptionZhHant },
 		placeholder: q.placeholder,
 		required: q.required,
 		validater: hasValidater ? q.validater : "",
 		validaterMessage,
-		values: typeHasOptions(q.type) ? q.options.map(({ id: _id, ...option }) => option) : [],
+		values: typeHasOptions(q.type) ? q.options.map(option => ({ en: option.en.trim() ? option.en : "", "zh-Hant": option["zh-Hant"] })) : [],
 		prompts: q.type === "text" ? Object.fromEntries(Object.entries(q.prompts).map(([lang, lines]) => [lang, lines.map(line => line.trim()).filter(Boolean)])) : {},
 		filters: serializeFilters(q.filters),
 		enableOther: q.type === "radio" || q.type === "checkbox" ? q.enableOther && (q.type === "radio" || q.options.length > 0) : undefined
@@ -246,7 +260,7 @@ export function validateQuestions(questions: Question[], m: IssueMessages): Fiel
 	const ids = new Set(questions.map(q => q.id));
 	const nameCounts = new Map<string, number>();
 	for (const q of questions) {
-		const key = q.labelEn.trim().toLowerCase();
+		const key = q.labelZhHant.trim().toLowerCase();
 		nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
 	}
 
@@ -254,21 +268,13 @@ export function validateQuestions(questions: Question[], m: IssueMessages): Fiel
 	for (const q of questions) {
 		const add = (section: IssueSection, message: string) => issues.push({ fieldId: q.id, section, message });
 
-		if (!q.labelEn.trim()) add("content", m.nameRequired);
-		else if ((nameCounts.get(q.labelEn.trim().toLowerCase()) || 0) > 1) add("content", m.nameDuplicate);
+		if (!q.labelZhHant.trim()) add("content", m.nameRequired);
+		else if ((nameCounts.get(q.labelZhHant.trim().toLowerCase()) || 0) > 1) add("content", m.nameDuplicate);
 
 		if (typeHasOptions(q.type)) {
 			if (q.options.length === 0 && q.type !== "checkbox") add("answer", m.optionsRequired);
-			if (q.options.some(option => !option.en.trim())) add("answer", m.optionNameRequired);
-			const seen = new Set<string>();
-			let duplicated = false;
-			for (const option of q.options) {
-				const key = option.en.trim().toLowerCase();
-				if (!key) continue;
-				if (seen.has(key)) duplicated = true;
-				seen.add(key);
-			}
-			if (duplicated) add("answer", m.optionDuplicate);
+			if (q.options.some(option => !option["zh-Hant"].trim())) add("answer", m.optionNameRequired);
+			if (duplicatedOptionIds(q.options).size > 0) add("answer", m.optionDuplicate);
 		}
 
 		if ((q.type === "text" || q.type === "textarea") && q.validater.trim()) {

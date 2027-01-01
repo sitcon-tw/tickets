@@ -75,7 +75,7 @@ export function FieldEditor({ question, questions, eventTickets, issues, locale,
 						invalid={hasIssue("content")}
 						values={{ en: question.labelEn, "zh-Hant": question.labelZhHant }}
 						onChange={(lang: LangKey, value) => update({ [nameKeys[lang]]: value })}
-						placeholders={{ en: t.nameEnPlaceholder }}
+						placeholders={{ en: t.nameEnPlaceholder, "zh-Hant": t.nameZhHantPlaceholder }}
 						helper={t.fieldNameHelp}
 					/>
 

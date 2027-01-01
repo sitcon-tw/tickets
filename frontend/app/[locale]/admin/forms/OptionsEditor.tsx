@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ChevronDown, ChevronUp, GripVertical, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { LANGS, newOption, type QuestionOption } from "./types";
+import { duplicatedOptionIds, LANGS, newOption, type QuestionOption } from "./types";
 
 type OptionsEditorProps = {
 	fieldId: string;
@@ -18,11 +18,7 @@ export function OptionsEditor({ fieldId, options, t, onChange }: OptionsEditorPr
 	const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
 	const [overIndex, setOverIndex] = useState<number | null>(null);
 
-	const nameCounts = new Map<string, number>();
-	for (const option of options) {
-		const key = option.en.trim().toLowerCase();
-		if (key) nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
-	}
+	const duplicatedIds = duplicatedOptionIds(options);
 
 	function move(from: number, to: number) {
 		if (from === to || to < 0 || to >= options.length) return;
@@ -48,8 +44,8 @@ export function OptionsEditor({ fieldId, options, t, onChange }: OptionsEditorPr
 				{options.map((option, index) => {
 					const isDragging = draggedIndex === index;
 					const isTarget = overIndex === index && draggedIndex !== null && draggedIndex !== index;
-					const emptyName = !option.en.trim();
-					const duplicated = (nameCounts.get(option.en.trim().toLowerCase()) || 0) > 1;
+					const emptyName = !option["zh-Hant"].trim();
+					const duplicated = duplicatedIds.has(option.id);
 					return (
 						<li
 							key={option.id}
@@ -112,8 +108,8 @@ export function OptionsEditor({ fieldId, options, t, onChange }: OptionsEditorPr
 											type="text"
 											value={option[lang.key]}
 											aria-label={`${t.option} ${index + 1} (${lang.label})`}
-											aria-invalid={lang.key === "en" && (emptyName || duplicated) ? true : undefined}
-											placeholder={lang.key === "en" ? t.optionRequiredPlaceholder : lang.label}
+											aria-invalid={duplicated || (lang.key === "zh-Hant" && emptyName) ? true : undefined}
+											placeholder={lang.key === "zh-Hant" ? t.optionRequiredPlaceholder : t.optionEnPlaceholder}
 											onChange={e => update(index, { [lang.key]: e.target.value })}
 											className="h-8 text-sm"
 										/>

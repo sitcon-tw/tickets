@@ -68,7 +68,7 @@ export async function buildRegistrationExportTable(where: Prisma.RegistrationWhe
 			checkedInAt: true,
 			event: { select: { name: true } },
 			ticket: { select: { name: true, price: true } },
-			referralUsage: { select: { referral: { select: { registration: { select: { email: true } } } } } }
+			referralUsage: { select: { referral: { select: { registration: { select: { email: true } }, user: { select: { email: true } } } } } }
 		},
 		orderBy: { createdAt: "desc" }
 	});
@@ -94,6 +94,9 @@ export async function buildRegistrationExportTable(where: Prisma.RegistrationWhe
 
 	const headers = ["ID", "Email", "Event", "Ticket", "Price", "Status", "Referred By", "Created At", "Checked In At", ...formKeys.map(key => `Form: ${fieldMap.get(key)?.name ?? key}`)];
 
+	// The referrer's registration is gone when staff deleted it, but the code is still theirs
+	const referrerEmail = (referral: (typeof registrations)[number]["referralUsage"][number]["referral"] | undefined) => referral?.registration?.email ?? referral?.user?.email ?? "";
+
 	const rows = parsed.map(({ reg, formData }) => [
 		reg.id,
 		reg.email,
@@ -101,7 +104,7 @@ export async function buildRegistrationExportTable(where: Prisma.RegistrationWhe
 		getLocalizedName(reg.ticket?.name),
 		reg.ticket?.price ?? 0,
 		reg.status,
-		reg.referralUsage[0]?.referral.registration.email ?? "",
+		referrerEmail(reg.referralUsage[0]?.referral),
 		reg.createdAt.toISOString(),
 		reg.checkedIn && reg.checkedInAt ? reg.checkedInAt.toISOString() : "",
 		...formKeys.map(key => formatFieldValue(fieldMap.get(key), formData[key]))
