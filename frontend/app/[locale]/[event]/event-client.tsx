@@ -7,21 +7,26 @@ import PageSpinner from "@/components/PageSpinner";
 import SponsorSection from "@/components/sponsors/SponsorSection";
 import { getTranslations } from "@/i18n/helpers";
 import { eventsAPI } from "@/lib/api/endpoints";
+import { useServerTime } from "@/lib/hooks/useServerTime";
 import { getLocalizedText } from "@/lib/utils/localization";
-import { resolveEventTheme } from "@/themes/registry";
+import { rememberReferralLink } from "@/lib/utils/referral-link";
+import { nextMoment } from "@/lib/utils/sale-phase";
+import { serverNow } from "@/lib/utils/server-clock";
 import { isSameDayUTC8 } from "@/lib/utils/timezone";
-import { PublicTicketListItemSchema, type Event, type PublicSponsor, type SponsorSectionTitles } from "@sitcontix/types";
+import { resolveEventTheme } from "@/themes/registry";
+import type { PublicEventDetail, PublicSponsor, PublicTicketListItem, SponsorSectionTitles } from "@sitcontix/types";
 import { Calendar, ExternalLink, MapPin, Users } from "lucide-react";
 import { useLocale } from "next-intl";
 import Image from "next/image";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useReducer, useState } from "react";
-import { z } from "zod/v4";
 
-type TicketListItem = z.infer<typeof PublicTicketListItemSchema>;
 type EventPageState = {
-	event: Event | null;
-	tickets: TicketListItem[];
+	event: PublicEventDetail | null;
+	/** null = failed to load */
+	tickets: PublicTicketListItem[] | null;
+	/** The server's time when the event and its tickets were loaded */
+	loadedAt: Date | null;
 	sponsors: PublicSponsor[];
 	sponsorTitles: SponsorSectionTitles;
 	registrationCount: number;
@@ -32,13 +37,16 @@ type EventPageState = {
 type EventPageAction =
 	| {
 			type: "loaded";
-			event: Event;
-			tickets: TicketListItem[];
+			event: PublicEventDetail;
+			tickets: PublicTicketListItem[] | null;
+			loadedAt: Date;
 			sponsors: PublicSponsor[];
 			sponsorTitles: SponsorSectionTitles;
 			registrationCount: number;
 			eventDescription: string;
 	  }
+	| { type: "refreshed"; event: PublicEventDetail; tickets: PublicTicketListItem[]; loadedAt: Date }
+	| { type: "refreshFailed"; at: Date }
 	| { type: "failed"; error: string };
 
 function eventPageReducer(state: EventPageState, action: EventPageAction): EventPageState {
@@ -47,6 +55,7 @@ function eventPageReducer(state: EventPageState, action: EventPageAction): Event
 			return {
 				event: action.event,
 				tickets: action.tickets,
+				loadedAt: action.loadedAt,
 				sponsors: action.sponsors,
 				sponsorTitles: action.sponsorTitles,
 				registrationCount: action.registrationCount,
@@ -54,6 +63,11 @@ function eventPageReducer(state: EventPageState, action: EventPageAction): Event
 				loading: false,
 				error: null
 			};
+		case "refreshed":
+			return { ...state, event: action.event, tickets: action.tickets, loadedAt: action.loadedAt };
+		case "refreshFailed":
+			// The page goes by the times it has; asking again and again would only add to the load
+			return { ...state, loadedAt: action.at };
 		case "failed":
 			return { ...state, loading: false, error: action.error };
 		default:
@@ -61,15 +75,22 @@ function eventPageReducer(state: EventPageState, action: EventPageAction): Event
 	}
 }
 
+/**
+ * When the sale moves on, every open page loads its data again. Spread out, so that they don't all ask in the same second
+ * as the people who are claiming tickets. The page itself doesn't wait for this, it goes by the times it already has.
+ */
+const getRefreshDelay = () => 1000 + Math.random() * 14_000;
+
 export default function Main() {
 	const params = useParams();
 	const router = useRouter();
 	const locale = useLocale();
 	const eventSlug = params.event as string;
 
-	const [{ event, tickets, sponsors, sponsorTitles, registrationCount, eventDescription, loading, error }, dispatchEventPage] = useReducer(eventPageReducer, {
+	const [{ event, tickets, loadedAt, sponsors, sponsorTitles, registrationCount, eventDescription, loading, error }, dispatchEventPage] = useReducer(eventPageReducer, {
 		event: null,
-		tickets: [],
+		tickets: null,
+		loadedAt: null,
 		sponsors: [],
 		sponsorTitles: {},
 		registrationCount: 0,
@@ -115,6 +136,9 @@ export default function Main() {
 					return;
 				}
 
+				const nextLoadedAt = serverNow();
+				rememberReferralLink(eventSlug);
+
 				const nextEventDescription = getLocalizedText(foundEvent.description, locale);
 
 				const statsData = await eventsAPI.getStats(foundEvent.id);
@@ -123,10 +147,11 @@ export default function Main() {
 					nextRegistrationCount = statsData.data.confirmedRegistrations;
 				}
 
-				const ticketsData = await eventsAPI.getTickets(foundEvent.id);
-				let nextTickets: TicketListItem[] = [];
-				if (ticketsData.success && Array.isArray(ticketsData.data)) {
-					nextTickets = ticketsData.data;
+				let nextTickets: PublicTicketListItem[] | null = null;
+				try {
+					nextTickets = (await eventsAPI.getTickets(foundEvent.id)).data;
+				} catch (err) {
+					console.error("Failed to load tickets:", err);
 				}
 				// Sponsors are decoration: never let a failure here break the event page.
 				let nextSponsors: PublicSponsor[] = [];
@@ -144,6 +169,7 @@ export default function Main() {
 					type: "loaded",
 					event: foundEvent,
 					tickets: nextTickets,
+					loadedAt: nextLoadedAt,
 					sponsors: nextSponsors,
 					sponsorTitles: nextSponsorTitles,
 					registrationCount: nextRegistrationCount,
@@ -157,19 +183,34 @@ export default function Main() {
 
 		void fetchEvent();
 
-		const urlParams = new URLSearchParams(window.location.search);
-		const referralCode = urlParams.get("ref");
-		const invitationCode = urlParams.get("inv");
-
-		if (referralCode) {
-			localStorage.setItem("referralCode", referralCode);
-			router.refresh();
-		}
+		const invitationCode = new URLSearchParams(window.location.search).get("inv");
 		if (invitationCode) {
 			localStorage.setItem("invitationCode", invitationCode);
 			router.refresh();
 		}
 	}, [eventSlug, router, t.eventNotFound, t.failedToLoadEvents, locale]);
+
+	const moments = [event?.preRegistrationStart, event?.saleOpensAt, ...(tickets ?? []).flatMap(ticket => [ticket.saleStart, ticket.saleEnd])];
+	const now = useServerTime(moments);
+	const nextChange = loadedAt && nextMoment(moments, loadedAt);
+	const isUpToDate = !nextChange || nextChange > now;
+
+	useEffect(() => {
+		if (isUpToDate) return;
+		const timer = setTimeout(async () => {
+			try {
+				const nextEvent = await eventsAPI.findBySlug(eventSlug);
+				if (!nextEvent) throw new Error("The event is gone");
+				const nextLoadedAt = serverNow();
+				const nextTickets = (await eventsAPI.getTickets(nextEvent.id)).data;
+				dispatchEventPage({ type: "refreshed", event: nextEvent, tickets: nextTickets, loadedAt: nextLoadedAt });
+			} catch (err) {
+				console.error("Failed to refresh the event:", err);
+				dispatchEventPage({ type: "refreshFailed", at: serverNow() });
+			}
+		}, getRefreshDelay());
+		return () => clearTimeout(timer);
+	}, [isUpToDate, eventSlug]);
 
 	if (loading) {
 		return (
@@ -212,7 +253,7 @@ export default function Main() {
 						{/* Event Info & Welcome - Two containers with rounded bottom */}
 						<div className="flex flex-col lg:flex-row lg:gap-8 lg:px-16 sm:px-8">
 							{/* Left: Basic Info */}
-							<div className="p-6 md:p-8 m-4 mb-0  md:m-0 lg:shadow-lg rounded-t-2xl lg:rounded-b-4xl lg:rounded-t-none bg-gray-100 dark:bg-gray-900 border-b border-gray-300 dark:border-gray-700 z-10">
+							<div className="p-6 md:p-8 m-4 mb-0  md:m-0 lg:h-fit lg:shadow-lg rounded-t-2xl lg:rounded-b-4xl lg:rounded-t-none bg-gray-100 dark:bg-gray-900 border-b border-gray-300 dark:border-gray-700 z-10">
 								<h1 className="text-3xl md:text-4xl font-bold text-foreground mb-4">{eventName}</h1>
 								<div className="space-y-3 text-muted-foreground">
 									<div className="flex items-center gap-3">
@@ -248,14 +289,14 @@ export default function Main() {
 							</div>
 
 							{/* Right: Welcome Box */}
-							<div className="p-8 m-4 mt-0 md:m-0 shadow-lg rounded-b-4xl bg-gray-200 dark:bg-gray-800 h-fit md:mt-8 pt-16 lg:mt-0 lg:pt-8 flex-1">
-								<Welcome eventId={event.id} eventSlug={eventSlug} />
+							<div className="px-5 pb-8 sm:px-8 m-4 mt-0 md:m-0 shadow-lg rounded-b-4xl bg-gray-200 dark:bg-gray-800 h-fit md:mt-8 pt-16 lg:mt-0 lg:pt-8 lg:min-w-1/2 flex-1">
+								<Welcome event={event} eventSlug={eventSlug} tickets={tickets} now={now} isUpToDate={isUpToDate} />
 							</div>
 						</div>
 
 						{/* Tickets Grid */}
-						<div className="p-6 md:p-8 border-b border-border">
-							<Tickets eventId={event.id} eventSlug={eventSlug} />
+						<div id="tickets" className="scroll-mt-16 p-6 md:p-8 border-b border-border">
+							<Tickets eventId={event.id} eventSlug={eventSlug} tickets={tickets} now={now} />
 						</div>
 
 						<SponsorSection sponsors={sponsors} titles={sponsorTitles} placement="after_registration" className="p-6 md:p-8 border-b border-border" />
@@ -273,7 +314,7 @@ export default function Main() {
 						<SponsorSection sponsors={sponsors} titles={sponsorTitles} placement="after_event_info" className="p-6 md:p-8 border-b border-border" />
 
 						{/* Ticket Information - No border, but borders on individual tickets */}
-						{tickets.length > 0 && (
+						{tickets && tickets.length > 0 && (
 							<div className="p-6 md:p-8">
 								<h2 className="text-2xl md:text-3xl font-bold mb-6 text-foreground">{t.ticketInfo}</h2>
 								<div className="space-y-6">

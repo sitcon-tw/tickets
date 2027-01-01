@@ -1,5 +1,5 @@
 // Component Props Types
-import { TicketFormField } from "@sitcontix/types";
+import { PublicEventDetail, PublicTicketListItem, TicketFormField } from "@sitcontix/types";
 import React from "react";
 
 // Spinner
@@ -45,13 +45,23 @@ export interface FormFieldProps {
 
 // Home Components
 export interface WelcomeProps {
-	eventId: string;
+	event: PublicEventDetail;
 	eventSlug: string;
+	/** null = failed to load */
+	tickets: PublicTicketListItem[] | null;
+	/** The server's current time */
+	now: Date;
+	/** False from the moment the sale moves on until `event` has been loaded again */
+	isUpToDate: boolean;
 }
 
 export interface TicketsProps {
 	eventId: string;
 	eventSlug: string;
+	/** null = failed to load */
+	tickets: PublicTicketListItem[] | null;
+	/** The server's current time */
+	now: Date;
 }
 
 // Button - Note: buttonVariants must be imported from the button component itself

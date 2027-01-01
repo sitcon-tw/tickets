@@ -3,30 +3,27 @@
 import Confirm from "@/components/Confirm";
 import Text from "@/components/input/Text";
 import MarkdownContent from "@/components/MarkdownContent";
-import Spinner from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
 import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { useRouter } from "@/i18n/navigation";
-import { authAPI, eventsAPI, invitationCodesAPI, registrationsAPI, smsVerificationAPI } from "@/lib/api/endpoints";
+import { authAPI, invitationCodesAPI, registrationsAPI, smsVerificationAPI } from "@/lib/api/endpoints";
 import { TicketsProps } from "@/lib/types/components";
 import { getLocalizedText } from "@/lib/utils/localization";
-import { formatDateTime, isAfterNowUTC8, isBeforeNowUTC8 } from "@/lib/utils/timezone";
-import { PublicTicketListItemSchema } from "@sitcontix/types";
+import { getLoginHref } from "@/lib/utils/login-url";
+import { isTicketExpired, isTicketNotYetAvailable, isTicketSoldOut } from "@/lib/utils/sale-phase";
+import { serverNow } from "@/lib/utils/server-clock";
+import { formatDateTime } from "@/lib/utils/timezone";
+import type { PublicTicketListItem as TicketItem } from "@sitcontix/types";
 import { CheckCircle2, Ticket as TicketIcon, XCircle } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useEffect, useReducer, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { readStoredTicketSelection, writeStoredTicketSelection } from "@/lib/utils/ticketSelection";
-import { z } from "zod/v4";
 
-type TicketItem = z.infer<typeof PublicTicketListItemSchema>;
 type CodeVerificationStatus = "idle" | "valid" | "invalid";
 
 type TicketsState = {
-	tickets: TicketItem[];
-	isLoading: boolean;
-	loadFailed: boolean;
 	selectedTicket: TicketItem | null;
 	isConfirming: boolean;
 	isSubmitting: boolean;
@@ -39,9 +36,6 @@ type TicketsState = {
 };
 
 type TicketsAction =
-	| { type: "ticketsLoaded"; tickets: TicketItem[] }
-	| { type: "ticketsLoadFailed" }
-	| { type: "loadingFinished" }
 	| { type: "ticketSelected"; ticket: TicketItem }
 	| { type: "confirmationVisibilityChanged"; isConfirming: boolean }
 	| { type: "submittingChanged"; isSubmitting: boolean }
@@ -53,9 +47,6 @@ type TicketsAction =
 	| { type: "confirmationClosed" };
 
 const initialTicketsState: TicketsState = {
-	tickets: [],
-	isLoading: true,
-	loadFailed: false,
 	selectedTicket: null,
 	isConfirming: false,
 	isSubmitting: false,
@@ -69,12 +60,6 @@ const initialTicketsState: TicketsState = {
 
 function ticketsReducer(state: TicketsState, action: TicketsAction): TicketsState {
 	switch (action.type) {
-		case "ticketsLoaded":
-			return { ...state, tickets: action.tickets, loadFailed: false };
-		case "ticketsLoadFailed":
-			return { ...state, loadFailed: true };
-		case "loadingFinished":
-			return { ...state, isLoading: false };
 		case "ticketSelected":
 			return {
 				...state,
@@ -121,20 +106,6 @@ function ticketsReducer(state: TicketsState, action: TicketsAction): TicketsStat
 	}
 }
 
-function isTicketExpired(ticket: TicketItem): boolean {
-	if (!ticket.saleEnd) return false;
-	return isBeforeNowUTC8(ticket.saleEnd);
-}
-
-function isTicketNotYetAvailable(ticket: TicketItem): boolean {
-	if (!ticket.saleStart) return false;
-	return isAfterNowUTC8(ticket.saleStart);
-}
-
-function isTicketSoldOut(ticket: TicketItem): boolean {
-	return ticket.available !== undefined && ticket.available <= 0;
-}
-
 type TicketTranslations = Record<string, string>;
 
 function TicketSummary({ ticket, locale, t, children }: { ticket: TicketItem; locale: string; t: TicketTranslations; children?: ReactNode }) {
@@ -166,37 +137,29 @@ function TicketSummary({ ticket, locale, t, children }: { ticket: TicketItem; lo
 }
 
 function TicketsGrid({
-	isLoading,
-	loadFailed,
 	tickets,
+	now,
 	locale,
 	t,
 	onTicketSelect
 }: {
-	isLoading: boolean;
-	loadFailed: boolean;
-	tickets: TicketItem[];
+	tickets: TicketItem[] | null;
+	now: Date;
 	locale: string;
 	t: TicketTranslations;
 	onTicketSelect: (ticket: TicketItem, element: HTMLElement) => void;
 }) {
 	return (
-		<div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4">
-			{isLoading && tickets.length === 0 && (
-				<div className="flex flex-col items-center justify-center gap-4 p-12 opacity-70 h-[500px] md:col-span-2">
-					<Spinner size="lg" />
-					<p>{t.loadingTickets}</p>
-				</div>
-			)}
-			{!isLoading && tickets.length === 0 ? (
-				<p role={loadFailed ? "alert" : undefined} className={`md:col-span-2 py-8 text-center ${loadFailed ? "text-destructive" : "text-muted-foreground"}`}>
-					{loadFailed ? t.loadTicketsFailed : t.noTickets}
+		<div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4 sm:px-4">
+			{!tickets?.length && (
+				<p role={tickets ? undefined : "alert"} className={`md:col-span-2 py-8 text-center ${tickets ? "text-muted-foreground" : "text-destructive"}`}>
+					{tickets ? t.noTickets : t.loadTicketsFailed}
 				</p>
-			) : null}
-			{tickets.map(ticket => {
-				const isExpired = isTicketExpired(ticket);
+			)}
+			{tickets?.map(ticket => {
+				const isExpired = isTicketExpired(ticket, now);
 				const isSoldOut = isTicketSoldOut(ticket);
-				const isNotYetAvailable = isTicketNotYetAvailable(ticket);
+				const isNotYetAvailable = isTicketNotYetAvailable(ticket, now);
 				const isUnavailable = isExpired || isSoldOut || isNotYetAvailable;
 				return (
 					<button
@@ -378,8 +341,8 @@ function animateTicketSelection(element: HTMLElement, ticketAnimationRef: RefObj
 
 const ticketsTranslations = {
 	time: {
-		"zh-Hant": "報名時間：",
-		en: "Registration Time: "
+		"zh-Hant": "報名時間（台灣時間）：",
+		en: "Registration Time (Taiwan time): "
 	},
 	remaining: {
 		"zh-Hant": "剩餘",
@@ -437,10 +400,6 @@ const ticketsTranslations = {
 		"zh-Hant": "請先驗證邀請碼",
 		en: "Please verify invitation code first"
 	},
-	loadingTickets: {
-		"zh-Hant": "載入票種中...",
-		en: "Loading tickets..."
-	},
 	noTickets: {
 		"zh-Hant": "此活動目前沒有可報名的票種",
 		en: "There are no tickets available for this event yet"
@@ -462,7 +421,7 @@ const ticketsTranslations = {
 		en: "Couldn't start the registration. Please try again later"
 	}
 };
-export default function Tickets({ eventId, eventSlug }: TicketsProps) {
+export default function Tickets({ eventId, eventSlug, tickets, now }: TicketsProps) {
 	const locale = useLocale();
 	const router = useRouter();
 	const { showAlert } = useAlert();
@@ -470,7 +429,7 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 	const t = getTranslations(locale, ticketsTranslations);
 
 	const [state, dispatch] = useReducer(ticketsReducer, initialTicketsState);
-	const { tickets, isLoading, loadFailed, selectedTicket, isConfirming, isSubmitting, canRegister, isMounted, invitationCode, isVerifyingCode, codeVerificationStatus, verificationMessage } = state;
+	const { selectedTicket, isConfirming, isSubmitting, canRegister, isMounted, invitationCode, isVerifyingCode, codeVerificationStatus, verificationMessage } = state;
 
 	const ticketAnimationRef = useRef<HTMLDivElement>(null);
 	const ticketConfirmRef = useRef<HTMLDivElement>(null);
@@ -500,12 +459,13 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 	}
 
 	function handleTicketSelect(ticket: TicketItem, element: HTMLElement) {
-		if (isTicketExpired(ticket)) {
+		const selectedAt = serverNow();
+		if (isTicketExpired(ticket, selectedAt)) {
 			showAlert(t.ticketSaleEnded, "warning");
 			return;
 		}
 
-		if (isTicketNotYetAvailable(ticket)) {
+		if (isTicketNotYetAvailable(ticket, selectedAt)) {
 			showAlert(t.ticketNotYetAvailable, "warning");
 			return;
 		}
@@ -520,8 +480,7 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 		try {
 			writeStoredTicketSelection({
 				ticketId: ticket.id,
-				eventId: eventId,
-				referralCode: localStorage.getItem("referralCode") || undefined
+				eventId: eventId
 			});
 		} catch (error) {
 			console.warn("Unable to access localStorage", error);
@@ -550,7 +509,7 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 			// A failed session check is not treated as logged out; the hold request below reports real errors.
 			const session = await authAPI.getSession().catch(() => "unknown" as const);
 			if (!session) {
-				router.push(`/login/?returnUrl=${encodeURIComponent(`/${locale}/${eventSlug}`)}`);
+				router.push(getLoginHref());
 				return;
 			}
 
@@ -614,23 +573,6 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 	}
 
 	useEffect(() => {
-		async function loadTickets() {
-			try {
-				const ticketsData = await eventsAPI.getTickets(eventId);
-
-				if (ticketsData.success && Array.isArray(ticketsData.data)) {
-					dispatch({ type: "ticketsLoaded", tickets: ticketsData.data });
-				} else {
-					dispatch({ type: "ticketsLoadFailed" });
-				}
-			} catch (error) {
-				console.error("Failed to load tickets", error);
-				dispatch({ type: "ticketsLoadFailed" });
-			} finally {
-				dispatch({ type: "loadingFinished" });
-			}
-		}
-
 		async function checkRegistrationStatus() {
 			try {
 				const regDataRes = await registrationsAPI.getAll();
@@ -657,8 +599,6 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 		}
 
 		async function init() {
-			await loadTickets();
-
 			if (await checkAuth()) {
 				await checkRegistrationStatus();
 			}
@@ -684,7 +624,7 @@ export default function Tickets({ eventId, eventSlug }: TicketsProps) {
 	return (
 		<>
 			<div className="max-w-4xl mx-auto w-full">
-				<TicketsGrid isLoading={isLoading} loadFailed={loadFailed} tickets={tickets} locale={locale} t={t} onTicketSelect={handleTicketSelect} />
+				<TicketsGrid tickets={tickets} now={now} locale={locale} t={t} onTicketSelect={handleTicketSelect} />
 				<Confirm isOpen={Boolean(selectedTicket)} onClose={closeConfirm} isConfirming={isConfirming}>
 					{selectedTicket ? (
 						<TicketConfirmContent
