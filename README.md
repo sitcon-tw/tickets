@@ -25,6 +25,10 @@ SITCON 活動報名／票券系統
 - `frontend/`：Next.js 前端
 - `backend/`：Fastify API（含 Prisma schema、email templates）
 
+## 本機開發與驗證環境
+
+第一次參與開發，或要驗證 PR，請看 [docs/local-development.md](docs/local-development.md)。照著做就有資料庫、示範活動和測試帳號，不需要寄信、簡訊或 Turnstile 的憑證。
+
 ## 快速開始（同時跑前後端）
 
 ### 1) 安裝依賴

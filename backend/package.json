@@ -11,9 +11,14 @@
 		"db:migrate": "prisma migrate dev",
 		"db:sync": "prisma db push",
 		"dev": "(tsx scripts/db-init.ts | pino-pretty) && (nodemon --exec tsx -r dotenv/config --import ./instrumentation.ts app.ts | pino-pretty)",
+		"dev:db": "tsx scripts/dev-db.ts",
+		"dev:env": "tsx scripts/dev-env.ts",
+		"dev:login": "tsx scripts/dev-login.ts",
+		"dev:sms": "tsx scripts/dev-sms.ts",
 		"postinstall": "prisma generate",
 		"lint": "oxlint --type-aware",
 		"start": "tsx scripts/db-init.ts && tsx -r dotenv/config --import ./instrumentation.ts app.ts",
+		"test": "tsx --test --test-concurrency=1 \"tests/**/*.test.ts\"",
 		"type-check": "tsc --noEmit"
 	},
 	"dependencies": {

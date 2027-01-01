@@ -1,0 +1,33 @@
+# PostgreSQL and Redis for local development. See docs/local-development.md.
+# The credentials are public on purpose: both ports are only reachable from this machine.
+name: sitcontix-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: sitcontix
+      POSTGRES_PASSWORD: sitcontix
+    ports:
+      - "127.0.0.1:54320:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # -h makes it wait for the real server; the image first starts a temporary one that only listens on a socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U sitcontix"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:63790:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
