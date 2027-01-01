@@ -1,7 +1,7 @@
 import { FormFieldOption, LocalizedText } from "@sitcontix/types";
 
 /**
- * Safely gets localized text from a localized object
+ * Safely gets localized text from a localized object. A blank translation counts as missing.
  * @param obj - The localized text object (e.g., { "en": "SITCON 2026", "zh-Hant": "學生計算機年會 2026" })
  * @param locale - The desired locale (e.g., "en", "zh-Hant")
  * @param fallback - Fallback text if no localized text is found
@@ -18,12 +18,12 @@ export function getLocalizedText(obj: LocalizedText | string | undefined | null,
 	if (typeof obj !== "object") return fallback;
 
 	// Try to get the requested locale
-	if (obj[locale]) return obj[locale];
+	if (obj[locale]?.trim()) return obj[locale];
 
 	// Fallback to other languages if available
 	const localePriority = ["en", "zh-Hant"];
 	for (const lang of localePriority) {
-		if (obj[lang]) return obj[lang];
+		if (obj[lang]?.trim()) return obj[lang];
 	}
 
 	// Final fallback
@@ -31,11 +31,11 @@ export function getLocalizedText(obj: LocalizedText | string | undefined | null,
 }
 
 /**
- * Text for page metadata: the requested locale, then zh-Hant, en, then any translation
+ * Text for page metadata: the requested locale, then zh-Hant, en, then any translation. A blank translation counts as missing.
  */
 export function getMetadataText(text: LocalizedText | null | undefined, locale: string, fallback: string): string {
 	if (!text) return fallback;
-	return text[locale] || text["zh-Hant"] || text["en"] || Object.values(text)[0] || fallback;
+	return [text[locale], text["zh-Hant"], text["en"], ...Object.values(text)].find(value => value?.trim()) ?? fallback;
 }
 
 /**

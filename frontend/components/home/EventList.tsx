@@ -90,7 +90,7 @@ export default function EventList() {
 						// Use custom slug if available, otherwise fallback to last 6 chars of ID
 						const eventSlug = event.slug || event.id.slice(-6);
 						const eventName = getLocalizedText(event.name, locale);
-						const eventDescription = event.plainDescription ? getLocalizedText(event.plainDescription, locale) : event.description ? getLocalizedText(event.description, locale) : "";
+						const eventDescription = getLocalizedText(event.plainDescription, locale) || getLocalizedText(event.description, locale);
 						const locationText = getLocalizedText(event.locationText, locale);
 						event.ogImage = event.ogImage || "/assets/default.webp";
 
