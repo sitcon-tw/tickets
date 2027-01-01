@@ -370,7 +370,7 @@ function RegistrationFormView({
 								value={referralCode}
 								required={false}
 								disabled={isSubmitting}
-								description={referrerName ? `${t.referredBy}**${referrerName}**` : undefined}
+								hint={referrerName ? t.referredBy + referrerName : undefined}
 								error={referralError}
 								onChange={e => onReferralCodeChange(e.target.value)}
 								placeholder={t.referralCode}

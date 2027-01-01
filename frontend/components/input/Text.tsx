@@ -15,12 +15,14 @@ type TextProps = {
 	readOnly?: boolean;
 	disabled?: boolean;
 	description?: string;
+	/** Like `description`, but shown as it is instead of as Markdown */
+	hint?: string;
 	error?: string;
 	className?: string;
 	autoComplete?: string;
 };
 
-function TextComponent({ label, id, required = true, value, onChange, placeholder, readOnly, disabled, description, error, className, autoComplete = "off" }: TextProps) {
+function TextComponent({ label, id, required = true, value, onChange, placeholder, readOnly, disabled, description, hint, error, className, autoComplete = "off" }: TextProps) {
 	const errorId = `${id}-error`;
 
 	return (
@@ -33,6 +35,7 @@ function TextComponent({ label, id, required = true, value, onChange, placeholde
 					<MarkdownContent content={description} className="text-sm" />
 				</div>
 			)}
+			{hint && <p className="text-sm text-gray-700 dark:text-gray-300">{hint}</p>}
 			<Input
 				type="text"
 				id={id}
