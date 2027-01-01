@@ -8,6 +8,9 @@ import { after, beforeEach, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { assertTestDatabase, buildTestApp, createTestUser, signInAs } from "./helpers/app";
 import { ENDPOINT_HOST, resolveHost, startEndpoint, treatLoopbackAsPublic } from "./helpers/webhook-endpoint";
+import type { ServerResponse } from "node:http";
+import type { TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 const MINUTE_MS = 60 * 1000;
 const NOT_PUBLIC_MESSAGE = "端點的主機名稱無法解析到公開的 IP 位址，請確認網址";
@@ -37,6 +40,15 @@ after(async () => {
 const createWebhook = (url: string, data: Partial<WebhookEndpoint> = {}) => prisma.webhookEndpoint.create({ data: { eventId: event.id, url, eventTypes: EVENT_TYPES, ...data } });
 const currentWebhook = () => prisma.webhookEndpoint.findUniqueOrThrow({ where: { eventId: event.id } });
 const currentDelivery = () => prisma.webhookDelivery.findFirstOrThrow({ where: { webhook: { eventId: event.id } } });
+const waitFor = async (condition: () => boolean | Promise<boolean>) => {
+	while (!(await condition())) await setImmediate();
+};
+const createRegistrations = async (t: TestContext, count: number) => {
+	const ticket = await prisma.ticket.create({ data: { eventId: event.id, name: { "zh-Hant": "一般票" }, price: 0, quantity: 20 } });
+	const user = await createTestUser();
+	t.after(() => prisma.user.delete({ where: { id: user.id } }));
+	await prisma.registration.createMany({ data: Array.from({ length: count }, () => ({ userId: user.id, eventId: event.id, ticketId: ticket.id, email: user.email })) });
+};
 const makeRetryDue = () => prisma.webhookDelivery.updateMany({ data: { nextRetryAt: new Date(Date.now() - 1000) } });
 
 void test("records a successful delivery and clears earlier failures", async t => {
@@ -168,16 +180,57 @@ void test("resends confirmed registrations to a public endpoint", async t => {
 	resolveHost(t, "127.0.0.1");
 	const endpoint = await startEndpoint(t, (_request, response) => response.end("ok"));
 	await createWebhook(`https://${ENDPOINT_HOST}:${endpoint.port}/`);
-	const ticket = await prisma.ticket.create({ data: { eventId: event.id, name: { "zh-Hant": "一般票" }, price: 0, quantity: 20 } });
-	const user = await createTestUser();
-	t.after(() => prisma.user.delete({ where: { id: user.id } }));
-	await prisma.registration.createMany({ data: Array.from({ length: 11 }, () => ({ userId: user.id, eventId: event.id, ticketId: ticket.id, email: user.email })) });
+	await createRegistrations(t, 11);
 
 	const first = await resendConfirmedRegistrations(event.id);
 	assert.deepEqual({ ...first, nextCursor: null }, { sent: 10, failed: 0, total: 11, nextCursor: null });
 	assert.ok(first.nextCursor);
 	assert.deepEqual(await resendConfirmedRegistrations(event.id, first.nextCursor), { sent: 1, failed: 0, total: 11, nextCursor: null });
 	assert.equal(endpoint.requests.length, 11);
+});
+
+void test("resending gives up on a registration after 15 seconds, sooner than a notification sent while registering", { timeout: 10_000 }, async t => {
+	treatLoopbackAsPublic(t);
+	resolveHost(t, "127.0.0.1");
+	const decode = t.mock.method(TextDecoder.prototype, "decode");
+	const held = new Map<number, ServerResponse>();
+	const endpoint = await startEndpoint(t, (request, response) => {
+		// The test decides when to answer three of the requests. One answer stops in the middle of the headers and one in the middle of the body.
+		const count = endpoint.requests.length;
+		if (count === 2 || count === 8 || count === 12) held.set(count, response);
+		else if (count === 4) request.socket.write("HTTP/1.1 200");
+		else if (count === 6) response.write("partial");
+		else response.end("ok");
+	});
+	await createWebhook(`https://${ENDPOINT_HOST}:${endpoint.port}/`);
+	await createRegistrations(t, 11);
+	await prisma.$disconnect(); // Idle connections hold timers of the real clock, which the mocked one cannot clear
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+
+	const sentSoFar = async (count: number) => (await prisma.webhookDelivery.count({ where: { status: "success" } })) === count;
+	let settled = false;
+	const resent = resendConfirmedRegistrations(event.id).finally(() => (settled = true));
+	await waitFor(() => decode.mock.calls.some(call => call.result === "partial"));
+	// Recorded before the clock moves, because Prisma uses the same timers to limit its transactions
+	await waitFor(() => sentSoFar(6));
+	await waitFor(() => endpoint.requests.length === 10);
+	t.mock.timers.tick(14_999);
+	held.get(8)?.end("ok"); // Just in time
+	await waitFor(() => sentSoFar(7));
+	assert.equal(settled, false);
+	t.mock.timers.tick(1);
+
+	const first = await resent;
+	assert.deepEqual({ ...first, nextCursor: null }, { sent: 8, failed: 2, total: 11, nextCursor: null });
+	assert.equal(await prisma.webhookDelivery.count({ where: { status: "failed", errorMessage: "Request timeout" } }), 2);
+	assert.ok(first.nextCursor);
+	assert.deepEqual(await resendConfirmedRegistrations(event.id, first.nextCursor), { sent: 1, failed: 0, total: 11, nextCursor: null });
+
+	const dispatched = dispatchWebhook(event.id, "registration_cancelled", notification);
+	await waitFor(() => held.has(12));
+	t.mock.timers.tick(29_999);
+	held.get(12)?.end("ok");
+	assert.equal(await dispatched, true);
 });
 
 void test("an endpoint that is not allowed counts towards disabling the webhook", async t => {

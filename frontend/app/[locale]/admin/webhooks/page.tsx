@@ -58,6 +58,15 @@ export default function WebhooksPage() {
 		tRef.current = t;
 	});
 
+	// Leaving the page ends a running resend: its progress is no longer shown, and coming back allows starting another one
+	const isPageOpenRef = useRef(true);
+	useEffect(() => {
+		isPageOpenRef.current = true;
+		return () => {
+			isPageOpenRef.current = false;
+		};
+	}, []);
+
 	// A dialog opened for one event must not reappear when switching back to it later
 	useEffect(() => {
 		setDialogEventId(null);
@@ -198,6 +207,11 @@ export default function WebhooksPage() {
 		const eventId = currentEventId;
 		// Function replacer: a "$" in the URL must not be read as a replacement pattern
 		if (!(await confirm({ title: t.resend, description: t.resendConfirm.replace("{url}", () => webhook.url), confirmLabel: t.resendConfirmLabel }))) return;
+		// Going back in the browser leaves the page but keeps the dialog open
+		if (!isPageOpenRef.current) {
+			showAlert(t.resendNotStarted, "warning");
+			return;
+		}
 
 		let sent = 0;
 		let failed = 0;
@@ -222,6 +236,10 @@ export default function WebhooksPage() {
 					return;
 				}
 				cursor = batch.nextCursor ?? undefined;
+				if (cursor && !isPageOpenRef.current) {
+					showAlert(message(t.resendLeftPage), "warning");
+					return;
+				}
 			} while (cursor);
 
 			if (failed > 0) showAlert(message(t.resendPartial), "error");

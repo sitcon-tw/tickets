@@ -39,6 +39,9 @@ const OBSERVATION_PERIOD_MS = 20 * 60 * 1000; // 20 minutes
 const MAX_CONSECUTIVE_FAILURE_PERIODS = 3; // Auto-disable after 3 consecutive 20-min failure periods
 const REDIRECT_STATUS_CODES = [301, 302, 303, 307, 308];
 const RESEND_BATCH_SIZE = 10; // Registrations sent in parallel per resend request
+// A batch is answered after its slowest delivery. The browser and the Next.js proxy stop waiting after 30 seconds, which has to cover the
+// database queries as well. Longer than the 10 seconds allowed for connecting, so a connection problem is still reported as one.
+const RESEND_TIMEOUT_MS = 15 * 1000;
 
 /**
  * Test webhook endpoint connectivity
@@ -197,7 +200,7 @@ const statusErrorMessage = (statusCode: number, statusText: string): string | un
 /**
  * Send a webhook request. Used for test requests as well, so a test behaves like a real delivery.
  */
-async function sendWebhookRequest(url: string, payload: WebhookPayload, authHeaderName?: string | null, authHeaderValue?: string | null): Promise<WebhookTestResponse> {
+async function sendWebhookRequest(url: string, payload: WebhookPayload, authHeaderName?: string | null, authHeaderValue?: string | null, timeoutMs?: number): Promise<WebhookTestResponse> {
 	try {
 		const headers: Record<string, string> = {
 			"Content-Type": "application/json",
@@ -208,7 +211,7 @@ async function sendWebhookRequest(url: string, payload: WebhookPayload, authHead
 			headers[authHeaderName] = authHeaderValue;
 		}
 
-		const response = await postToEndpoint(url, JSON.stringify(payload), headers);
+		const response = await postToEndpoint(url, JSON.stringify(payload), headers, timeoutMs);
 
 		return {
 			success: response.statusCode === 200,
@@ -228,9 +231,10 @@ async function sendWebhookRequest(url: string, payload: WebhookPayload, authHead
 /**
  * Dispatch webhook for an event
  * This is the main entry point for sending webhooks
+ * @param timeoutMs limit for the request, when it must be shorter than the default
  * @returns whether the endpoint accepted the notification (false when nothing was sent)
  */
-export async function dispatchWebhook(eventId: string, eventType: WebhookEventType, notification: WebhookNotification): Promise<boolean> {
+export async function dispatchWebhook(eventId: string, eventType: WebhookEventType, notification: WebhookNotification, timeoutMs?: number): Promise<boolean> {
 	try {
 		// Find webhook endpoint for this event
 		const webhook = await prisma.webhookEndpoint.findUnique({
@@ -262,7 +266,7 @@ export async function dispatchWebhook(eventId: string, eventType: WebhookEventTy
 		});
 
 		// Send the webhook
-		const result = await sendWebhookRequest(webhook.url, payload, webhook.authHeaderName, webhook.authHeaderValue);
+		const result = await sendWebhookRequest(webhook.url, payload, webhook.authHeaderName, webhook.authHeaderValue, timeoutMs);
 
 		if (result.success) {
 			// Success - update delivery and reset failure tracking
@@ -334,7 +338,7 @@ export async function resendConfirmedRegistrations(eventId: string, cursor?: str
 
 	const batch = rows.slice(0, RESEND_BATCH_SIZE);
 	const results = await Promise.all(
-		batch.map(registration => dispatchWebhook(eventId, "registration_confirmed", buildRegistrationConfirmedNotification(registration.event, registration, registration.ticket)))
+		batch.map(registration => dispatchWebhook(eventId, "registration_confirmed", buildRegistrationConfirmedNotification(registration.event, registration, registration.ticket), RESEND_TIMEOUT_MS))
 	);
 	const sent = results.filter(Boolean).length;
 
