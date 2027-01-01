@@ -1,15 +1,17 @@
 import prisma from "#config/database";
 import type { Event, WebhookEndpoint } from "#prisma/generated/prisma/client";
+import webhooksRoutes from "#routes/admin/webhooks";
 import { dispatchWebhook, getFailedDeliveries, processWebhookRetries, resendConfirmedRegistrations, retryFailedDelivery } from "#utils/webhook";
 import type { WebhookNotification } from "@sitcontix/types";
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { gzipSync } from "node:zlib";
-import { assertTestDatabase, createTestUser } from "./helpers/app";
+import { assertTestDatabase, buildTestApp, createTestUser, signInAs } from "./helpers/app";
 import { ENDPOINT_HOST, resolveHost, startEndpoint, treatLoopbackAsPublic } from "./helpers/webhook-endpoint";
 
 const MINUTE_MS = 60 * 1000;
 const NOT_PUBLIC_MESSAGE = "端點的主機名稱無法解析到公開的 IP 位址，請確認網址";
+const LITERAL_NOT_PUBLIC_MESSAGE = "Webhook 網址不可使用非公開的 IP 位址";
 const EVENT_TYPES = ["registration_confirmed", "registration_cancelled"];
 
 const notification: WebhookNotification = {
@@ -187,4 +189,49 @@ void test("an endpoint that is not allowed counts towards disabling the webhook"
 	const webhook = await currentWebhook();
 	assert.equal(webhook.isActive, false);
 	assert.equal(webhook.consecutiveFailurePeriods, 3);
+});
+
+void test("webhook settings", async t => {
+	const app = await buildTestApp(webhooksRoutes);
+	const admin = await createTestUser({ role: "admin" });
+	t.after(async () => {
+		await app.close();
+		await prisma.user.delete({ where: { id: admin.id } });
+	});
+	const headers = await signInAs(admin.id);
+	const send = (method: "GET" | "POST" | "PUT", payload?: object) => app.inject({ method, url: `/events/${event.id}/webhook`, headers, payload });
+
+	await t.test("rejects a non-public IP address when creating or updating", async () => {
+		for (const url of ["https://10.0.0.1/hook", "https://2130706433/", "https://[::1]/"]) {
+			const response = await send("POST", { url, eventTypes: EVENT_TYPES });
+			assert.equal(response.statusCode, 422, url);
+			assert.equal(response.json().error.message, LITERAL_NOT_PUBLIC_MESSAGE);
+		}
+		assert.equal(await prisma.webhookEndpoint.count({ where: { eventId: event.id } }), 0);
+
+		await createWebhook("https://hooks.example.com/");
+		assert.equal((await send("PUT", { url: "https://10.0.0.1/hook" })).statusCode, 422);
+		assert.equal((await currentWebhook()).url, "https://hooks.example.com/");
+	});
+
+	await t.test("accepts a domain name and a public IP address", async () => {
+		assert.equal((await send("POST", { url: "https://hooks.example.com/", eventTypes: EVENT_TYPES })).statusCode, 201);
+		assert.equal((await send("PUT", { url: "https://8.8.8.8/hook" })).statusCode, 200);
+		assert.equal((await currentWebhook()).url, "https://8.8.8.8/hook");
+	});
+
+	await t.test("still shows and toggles a webhook saved earlier with any address", async () => {
+		await createWebhook("https://10.0.0.1/hook");
+		const shown = await send("GET");
+		assert.equal(shown.statusCode, 200);
+		assert.equal(shown.json().data.url, "https://10.0.0.1/hook");
+		assert.equal((await send("PUT", { isActive: false })).statusCode, 200);
+		assert.equal((await currentWebhook()).isActive, false);
+	});
+
+	await t.test("reports a test request that is not allowed in the test result", async () => {
+		const response = await app.inject({ method: "POST", url: `/events/${event.id}/webhook/test`, headers, payload: { url: "https://10.0.0.1/hook" } });
+		assert.equal(response.statusCode, 200);
+		assert.deepEqual(response.json().data, { success: false, errorMessage: LITERAL_NOT_PUBLIC_MESSAGE });
+	});
 });

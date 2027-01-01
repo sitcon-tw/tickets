@@ -7,13 +7,21 @@ import type { Prisma } from "#prisma/generated/prisma/client";
 import { tracer } from "#lib/tracing";
 import { requireEventAccess } from "#middleware/auth";
 import { webhookSchemas } from "#schemas";
+import { isPublicAddress, literalAddress } from "#utils/public-address";
 import { conflictResponse, notFoundResponse, serverErrorResponse, successPaginatedResponse, successResponse, validationErrorResponse } from "#utils/response";
 import { getFailedDeliveries, resendConfirmedRegistrations, retryFailedDelivery, testWebhookEndpoint } from "#utils/webhook";
+import { LITERAL_NOT_PUBLIC_MESSAGE } from "#utils/webhook-request";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { WebhookDeliveryStatusSchema, WebhookEventTypeSchema } from "@sitcontix/types";
 import type { FastifyPluginAsync } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod/v4";
+
+/** Early feedback when saving. Every request checks the address it connects to again, which also covers domain names. */
+const hasNonPublicAddress = (url: string): boolean => {
+	const address = literalAddress(new URL(url));
+	return address !== null && !isPublicAddress(address);
+};
 
 const webhooksRoutes: FastifyPluginAsync = async fastify => {
 	/**
@@ -134,6 +142,12 @@ const webhooksRoutes: FastifyPluginAsync = async fastify => {
 					return reply.code(statusCode).send(response);
 				}
 
+				if (hasNonPublicAddress(url)) {
+					span.setStatus({ code: SpanStatusCode.OK });
+					const { response, statusCode } = validationErrorResponse(LITERAL_NOT_PUBLIC_MESSAGE);
+					return reply.code(statusCode).send(response);
+				}
+
 				// Validate event types
 				const eventTypesParseResult = z.array(WebhookEventTypeSchema).safeParse(eventTypes);
 				if (!eventTypesParseResult.success) {
@@ -228,6 +242,12 @@ const webhooksRoutes: FastifyPluginAsync = async fastify => {
 				if (url && !url.startsWith("https://")) {
 					span.setStatus({ code: SpanStatusCode.OK });
 					const { response, statusCode } = validationErrorResponse("Webhook URL must use HTTPS");
+					return reply.code(statusCode).send(response);
+				}
+
+				if (url && hasNonPublicAddress(url)) {
+					span.setStatus({ code: SpanStatusCode.OK });
+					const { response, statusCode } = validationErrorResponse(LITERAL_NOT_PUBLIC_MESSAGE);
 					return reply.code(statusCode).send(response);
 				}
 
