@@ -2,7 +2,7 @@ import prisma from "#config/database";
 import type { Event, Prisma, Registration, Ticket } from "#prisma/generated/prisma/client";
 import { tracer } from "#lib/tracing";
 import { logger } from "#utils/logger";
-import { toText } from "#utils/text";
+import { getLocalizedValue, toText } from "#utils/text";
 import { SendEmailCommand, SESClient, type SESClientConfig } from "@aws-sdk/client-ses";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { errorMessage } from "#utils/error";
@@ -37,16 +37,6 @@ interface CampaignRecipient {
 	userName?: string;
 	userId?: string;
 }
-
-/** Extract a localized string from a JSON field (zh-Hant → en → first value). */
-const getLocalizedValue = (field: Prisma.JsonValue | undefined, locale = "zh-Hant"): string => {
-	if (!field) return "";
-	if (typeof field === "string") return field;
-	if (typeof field === "object" && !Array.isArray(field)) {
-		return toText(field[locale] || field["en"] || field["zh-Hant"] || Object.values(field).find(Boolean) || "");
-	}
-	return toText(field);
-};
 
 const optionLabel = (option: FormFieldOption, locale: string): string | undefined => {
 	if (typeof option === "string") return option;
@@ -360,8 +350,9 @@ export const sendRegistrationConfirmation = async (
 
 		const eventName = getLocalizedValue(event.name);
 		const ticketName = getLocalizedValue(ticket.name);
-		const eventLocationText = getLocalizedValue(event.locationText) || "";
 		const eventLocationLink = event.mapLink;
+		// A link without text can't be seen
+		const eventLocationText = getLocalizedValue(event.locationText) || (eventLocationLink ? "查看地圖" : "");
 
 		const eventLocation = eventLocationLink
 			? `<a href="${eventLocationLink}" target="_blank" rel="noopener noreferrer" style="color: #3b82f6; text-decoration: underline;">${eventLocationText}</a>`

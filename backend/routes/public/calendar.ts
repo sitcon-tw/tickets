@@ -1,10 +1,9 @@
 import prisma from "#config/database";
 import { eventRefWhere } from "#utils/event-ref";
-import type { Prisma } from "#prisma/generated/prisma/client";
 import { getRedisClient } from "#config/redis";
 import { tracer } from "#lib/tracing";
 import { logger } from "#utils/logger";
-import { toText } from "#utils/text";
+import { getLocalizedValue } from "#utils/text";
 import { notFoundResponse, serverErrorResponse } from "#utils/response";
 import { SpanStatusCode } from "@opentelemetry/api";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
@@ -67,18 +66,8 @@ const generateEventCalendar = async (eventSlug: string): Promise<string> => {
 			throw new Error("Event not found");
 		}
 
-		// Get localized values
-		const getLocalizedValue = (jsonField: Prisma.JsonValue, locale: string = "zh-Hant"): string => {
-			if (!jsonField) return "";
-			if (typeof jsonField === "string") return jsonField;
-			if (typeof jsonField === "object" && !Array.isArray(jsonField)) {
-				return toText(jsonField[locale] || jsonField["en"] || Object.values(jsonField)[0] || "");
-			}
-			return String(jsonField);
-		};
-
 		const eventName = getLocalizedValue(event.name);
-		const eventDescription = getLocalizedValue(event.plainDescription || event.description);
+		const eventDescription = getLocalizedValue(event.plainDescription) || getLocalizedValue(event.description);
 		const eventLocation = getLocalizedValue(event.locationText);
 
 		// Get frontend URL
