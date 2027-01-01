@@ -43,3 +43,9 @@ export const canAccessEvent = (access: AccessContext, eventId: string): boolean 
 
 /** Permissions in `wanted` that `access` does not itself have */
 export const missingPermissions = (access: AccessContext, wanted: readonly string[]): string[] => wanted.filter(permission => !isPermission(permission) || !access.permissions.has(permission));
+
+/** Whether the given access goes beyond what `actor` has. Full admins are not limited. */
+export const exceedsActorAccess = (actor: AccessContext, permissions: readonly string[], allEvents: boolean, eventIds: readonly string[] = []): boolean => {
+	if (actor.role === "admin") return false;
+	return missingPermissions(actor, permissions).length > 0 || (allEvents && !actor.allEvents) || eventIds.some(eventId => !canAccessEvent(actor, eventId));
+};
