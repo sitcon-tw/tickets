@@ -1,6 +1,7 @@
 import prisma from "#config/database";
 import { auth } from "#lib/auth";
 import { generateVerificationCode, sendVerificationCode } from "#lib/sms";
+import { codesMatch, lockAccountAndPhone, recordAttempt, remainingDailyAttempts, type AttemptResult } from "#lib/sms-attempts";
 import { tracer } from "#lib/tracing";
 import { getClientIP, validateTurnstile } from "#lib/turnstile";
 import { requireAuth } from "#middleware/auth";
@@ -12,6 +13,24 @@ import { SpanStatusCode } from "@opentelemetry/api";
 import type { FastifyPluginAsync } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { fromNodeHeaders } from "better-auth/node";
+
+const ALREADY_VERIFIED_MESSAGE = "您的手機號碼已經驗證過了";
+const DAILY_LIMIT_MESSAGE = "驗證碼輸入次數已達上限，請於 24 小時後再試";
+const CODE_USED_UP_MESSAGE = "驗證碼已失效，請重新發送";
+
+/** What to tell the user when there is no code left to try */
+const attemptRefusedMessages: Record<Exclude<AttemptResult["status"], "recorded">, string> = {
+	no_code: CODE_USED_UP_MESSAGE,
+	code_used_up: CODE_USED_UP_MESSAGE,
+	code_expired: "驗證碼已過期，請重新發送",
+	daily_limit: DAILY_LIMIT_MESSAGE
+};
+
+function mismatchMessage(remaining: number, remainingToday: number): string {
+	if (remainingToday === 0) return DAILY_LIMIT_MESSAGE;
+	if (remaining === 0) return "驗證碼錯誤次數過多，此驗證碼已失效，請重新發送";
+	return `驗證碼錯誤，還可以再試 ${Math.min(remaining, remainingToday)} 次`;
+}
 
 const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 	fastify.addHook("preHandler", requireAuth);
@@ -169,16 +188,26 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 							return { error: "您今日已達到發送簡訊驗證碼的次數上限（3 次），請明天再試" };
 						}
 
-						await tx.smsVerification.create({
+						// A new code could not be tried either, so don't send one
+						if ((await remainingDailyAttempts(tx, userId, sanitizedPhoneNumber)) === 0) {
+							return { error: DAILY_LIMIT_MESSAGE };
+						}
+
+						// Stored as not-yet-sent: it only becomes this account's latest valid code once the
+						// SMS provider has accepted it, so a failed delivery cannot invalidate an earlier code
+						// the user still holds. It already counts toward the daily send limit and 60s interval.
+						const created = await tx.smsVerification.create({
 							data: {
 								userId,
 								phoneNumber: sanitizedPhoneNumber,
 								code,
-								expiresAt
-							}
+								expiresAt,
+								sent: false
+							},
+							select: { id: true }
 						});
 
-						return { success: true };
+						return { success: true, verificationId: created.id };
 					},
 					{ isolationLevel: "Serializable" }
 				);
@@ -219,9 +248,16 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 					span.recordException(smsError as Error);
 					span.addEvent("sms_verification.send_failed");
 					span.setStatus({ code: SpanStatusCode.ERROR, message: "SMS send failed" });
+					// Leave sent = false: the undelivered code must not become the latest valid one.
 					const { response, statusCode } = serverErrorResponse("發送簡訊失敗，請稍後再試");
 					return reply.code(statusCode).send(response);
 				}
+
+				// Delivered: this is now the account's latest valid code for this number.
+				await prisma.smsVerification.update({
+					where: { id: rateLimitResult.verificationId },
+					data: { sent: true }
+				});
 
 				span.setStatus({ code: SpanStatusCode.OK });
 				return reply.send(
@@ -233,7 +269,8 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 					)
 				);
 			} catch (error) {
-				if (isPrismaErrorCode(error, "P2034")) {
+				// P2034: serialization conflict; P2028: transaction timed out or could not get a connection while queuing.
+				if (isPrismaErrorCode(error, "P2034") || isPrismaErrorCode(error, "P2028")) {
 					request.log.warn({ error }, "SMS verification transaction conflict detected");
 					span.addEvent("sms_verification.transaction_conflict");
 					span.setStatus({ code: SpanStatusCode.ERROR, message: "Transaction conflict" });
@@ -287,49 +324,52 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 				span.setAttribute("sms.phone.masked", maskedPhone);
 				span.setAttribute("sms.code.length", sanitizedCode.length);
 
+				const currentUser = await prisma.user.findUnique({
+					where: { id: userId },
+					select: { phoneVerified: true }
+				});
+
+				if (currentUser?.phoneVerified) {
+					span.addEvent("sms_verification.already_verified");
+					span.setStatus({ code: SpanStatusCode.ERROR, message: "Phone already verified" });
+					const { response, statusCode } = validationErrorResponse(ALREADY_VERIFIED_MESSAGE);
+					return reply.code(statusCode).send(response);
+				}
+
+				// Record the try first and compare afterwards, so that every comparison has been counted
+				span.addEvent("sms_verification.record_attempt");
+				const attempt = await recordAttempt(userId, sanitizedPhoneNumber);
+
+				if (attempt.status !== "recorded") {
+					span.addEvent("sms_verification.attempt_refused", { reason: attempt.status });
+					span.setStatus({ code: SpanStatusCode.ERROR, message: "No code to try" });
+					const { response, statusCode } = validationErrorResponse(attemptRefusedMessages[attempt.status]);
+					return reply.code(statusCode).send(response);
+				}
+
+				if (!codesMatch(attempt.code, sanitizedCode)) {
+					span.addEvent("sms_verification.code_mismatch", { remaining: attempt.remaining, remaining_today: attempt.remainingToday });
+					span.setStatus({ code: SpanStatusCode.ERROR, message: "Code mismatch" });
+					const { response, statusCode } = validationErrorResponse(mismatchMessage(attempt.remaining, attempt.remainingToday));
+					return reply.code(statusCode).send(response);
+				}
+
 				const result = await prisma.$transaction(
 					async tx => {
-						const user = await tx.user.findUnique({
-							where: { id: userId },
-							select: { phoneVerified: true }
-						});
+						await lockAccountAndPhone(tx, userId, sanitizedPhoneNumber);
 
-						if (user?.phoneVerified) {
-							span.addEvent("sms_verification.already_verified");
-							span.setStatus({ code: SpanStatusCode.ERROR, message: "Phone already verified" });
-							return { error: "您的手機號碼已經驗證過了" };
-						}
-
-						span.addEvent("sms_verification.lookup_code");
-						const verification = await tx.smsVerification.findFirst({
-							where: {
-								userId,
-								phoneNumber: sanitizedPhoneNumber,
-								code: sanitizedCode,
-								verified: false
-							},
-							orderBy: {
-								createdAt: "desc"
-							}
-						});
-
-						if (!verification) {
-							span.addEvent("sms_verification.code_not_found");
-							span.setStatus({ code: SpanStatusCode.ERROR, message: "Code not found" });
-							return { error: "驗證碼錯誤或不存在" };
-						}
-
-						if (new Date() > verification.expiresAt) {
-							span.addEvent("sms_verification.code_expired");
-							span.setStatus({ code: SpanStatusCode.ERROR, message: "Code expired" });
-							return { error: "驗證碼已過期，請重新發送" };
-						}
-
+						// Applied once: stops here if a concurrent request already verified this account
 						span.addEvent("sms_verification.update_verification");
-						await tx.smsVerification.update({
-							where: { id: verification.id },
+						const confirmed = await tx.smsVerification.updateMany({
+							where: { id: attempt.verificationId, verified: false, user: { phoneVerified: false } },
 							data: { verified: true }
 						});
+
+						if (confirmed.count === 0) {
+							span.addEvent("sms_verification.already_verified");
+							span.setStatus({ code: SpanStatusCode.ERROR, message: "Phone already verified" });
+							return { error: ALREADY_VERIFIED_MESSAGE };
+						}
 
 						// Transfer ownership only after proving possession of the number.
 						await tx.user.updateMany({
@@ -348,7 +388,9 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 
 						return { verified: true };
 					},
-					{ isolationLevel: "Serializable" }
+					// The locks already keep a number with one account. Serializable would also make unrelated users conflict,
+					// and the try of whoever has to start over is already spent.
+					{ isolationLevel: "ReadCommitted" }
 				);
 
 				if ("error" in result) {
@@ -366,7 +408,8 @@ const smsVerificationRoutes: FastifyPluginAsync = async fastify => {
 					)
 				);
 			} catch (error) {
-				if (isPrismaErrorCode(error, "P2034")) {
+				// P2034: serialization conflict; P2028: transaction timed out or could not get a connection while queuing.
+				if (isPrismaErrorCode(error, "P2034") || isPrismaErrorCode(error, "P2028")) {
 					request.log.warn({ error }, "SMS verification transaction conflict detected");
 					span.addEvent("sms_verification.transaction_conflict");
 					span.setStatus({ code: SpanStatusCode.ERROR, message: "Transaction conflict" });

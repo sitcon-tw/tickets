@@ -320,6 +320,8 @@ model SmsVerification {
   phoneNumber String
   code        String   // 6-digit verification code
   verified    Boolean  @default(false)
+  attempts    Int      @default(0) // times this code has been tried, see lib/sms-attempts.ts
+  sent        Boolean  @default(true) // false = delivery to the SMS provider failed; not treated as the latest valid code
   expiresAt   DateTime
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
