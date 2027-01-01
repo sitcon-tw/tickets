@@ -4,12 +4,12 @@ import ReferralCard from "@/components/referral/ReferralCard";
 import { Button } from "@/components/ui/button";
 import { getTranslations } from "@/i18n/helpers";
 import { useRouter } from "@/i18n/navigation";
-import { authAPI, referralsAPI, registrationsAPI, smsVerificationAPI } from "@/lib/api/endpoints";
-import { saveReferralSource } from "@/lib/api/referral-source";
+import { authAPI, registrationsAPI, smsVerificationAPI } from "@/lib/api/endpoints";
+import { getReferrer, type Referrer } from "@/lib/api/referral-source";
 import { useMyReferral } from "@/lib/hooks/useMyReferral";
 import { WelcomeProps } from "@/lib/types/components";
 import { getLoginHref } from "@/lib/utils/login-url";
-import { getPendingReferralCode, normalizeReferralCode } from "@/lib/utils/referral-link";
+import { claimStoredReferral } from "@/lib/utils/referral-link";
 import { currentSalePhase, getEventStage, hasAvailableTicket, isSaleOver, nextSaleStart } from "@/lib/utils/sale-phase";
 import { formatTaiwanDateTime } from "@/lib/utils/timezone";
 import { ChevronDown } from "lucide-react";
@@ -167,42 +167,28 @@ const welcomeTranslations = {
 	}
 };
 
-type Visitor = { status: "loading" } | { status: "anonymous" } | { status: "member"; hasTicket: boolean; phoneVerified: boolean };
+type Member = { status: "member"; userId: string; hasTicket: boolean; phoneVerified: boolean };
+type Visitor = { status: "loading" } | { status: "anonymous" } | Member;
 
 async function loadVisitor(eventId: string): Promise<Visitor> {
+	const member: Member = { status: "member", userId: "", hasTicket: false, phoneVerified: false };
 	try {
-		if (!(await authAPI.getSession())) return { status: "anonymous" };
+		const session = await authAPI.getSession();
+		if (!session) return { status: "anonymous" };
+		member.userId = session.user.id;
 	} catch (error) {
 		console.error("Failed to load the session", error);
 		return { status: "anonymous" };
 	}
 
 	try {
-		const registrations = await registrationsAPI.getAll();
-		if (registrations.data.some(registration => registration.event?.id === eventId && registration.status === "confirmed")) {
-			return { status: "member", hasTicket: true, phoneVerified: false };
-		}
-		const sms = await smsVerificationAPI.getStatus();
-		return { status: "member", hasTicket: false, phoneVerified: sms.data.phoneVerified };
+		const registrations = (await registrationsAPI.getAll()).data.filter(registration => registration.event?.id === eventId);
+		if (registrations.some(registration => registration.status === "confirmed")) return { ...member, hasTicket: true };
+		member.phoneVerified = (await smsVerificationAPI.getStatus()).data.phoneVerified;
 	} catch (error) {
 		console.error("Failed to load registrations", error);
-		return { status: "member", hasTicket: false, phoneVerified: false };
 	}
-}
-
-/** The friend whose referral link the visitor came from; `name` is null when it can't be looked up */
-type Referrer = { code: string; name: string | null };
-
-async function loadReferrer(eventSlug: string, eventId: string): Promise<Referrer | null> {
-	const code = getPendingReferralCode(eventSlug) ?? normalizeReferralCode(new URLSearchParams(window.location.search).get("ref"));
-	if (!code) return null;
-	try {
-		const { data } = await referralsAPI.validate({ code, eventId });
-		return data.isValid ? { code, name: data.referrerName ?? null } : null;
-	} catch (error) {
-		console.error("Failed to look up the referrer", error);
-		return { code, name: null };
-	}
+	return member;
 }
 
 /** The top of the event page: what the visitor can do right now, depending on the ticket sale and on whether they have a ticket */
@@ -216,6 +202,7 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 	const [isLeaving, setIsLeaving] = useState(false);
 	const [isReferralOpen, setIsReferralOpen] = useState(false);
 
+	const eventId = event.id;
 	const hasReferralAPI = event.salePhase !== undefined;
 	const hasTicket = visitor.status === "member" && visitor.hasTicket;
 	const stage = getEventStage(event, hasTicket, now);
@@ -231,21 +218,20 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 		let cancelled = false;
 
 		async function load() {
-			const loaded = await loadVisitor(event.id);
+			const loaded = await loadVisitor(eventId);
 			if (cancelled) return;
+			if (loaded.status === "member") claimStoredReferral(eventSlug, loaded.userId);
 			setVisitor(loaded);
-			if (loaded.status === "member" && hasReferralAPI) await saveReferralSource(eventSlug, event.id);
+			const loadedReferrer = await getReferrer(eventSlug, eventId, { isSignedIn: loaded.status === "member", hasReferralAPI });
+			if (!cancelled) setReferrer(loadedReferrer);
 		}
 
-		void loadReferrer(eventSlug, event.id).then(loaded => {
-			if (!cancelled) setReferrer(loaded);
-		});
 		void load();
 
 		return () => {
 			cancelled = true;
 		};
-	}, [event.id, eventSlug, hasReferralAPI]);
+	}, [eventId, eventSlug, hasReferralAPI]);
 
 	if (visitor.status === "loading") {
 		return (
@@ -315,11 +301,13 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 			{referrer && !hasTicket && (
 				<div className="mb-6 text-balance">
 					<p className="text-2xl text-gray-900 dark:text-gray-100">
-						<span className="break-words">{referrer.name ?? t.friend}</span> {t.referralWelcome}
+						<span className="break-words">{referrer.name || t.friend}</span> {t.referralWelcome}
 					</p>
-					<p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
-						{t.referralAutofill} <span className="font-mono font-semibold">{referrer.code}</span>
-					</p>
+					{!saleOver && (
+						<p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
+							{t.referralAutofill} <span className="font-mono font-semibold">{referrer.code}</span>
+						</p>
+					)}
 				</div>
 			)}
 

@@ -17,5 +17,5 @@ export default async function EventFormRoutePage({ params }: EventFormRoutePageP
 		redirect(`/${locale}/login/?returnUrl=${encodeURIComponent(`/${locale}/${event}/form`)}`);
 	}
 
-	return <EventForm />;
+	return <EventForm userId={session.user.id} />;
 }

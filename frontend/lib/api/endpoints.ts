@@ -1,5 +1,6 @@
 import { fetchGravatarName } from "@/lib/gravatar";
 import { isHttpStatus } from "@/lib/types/client";
+import { clearAllStoredReferrals } from "@/lib/utils/referral-link";
 import {
 	AdminEmailCampaignSchema,
 	AdminRegistrationSchema,
@@ -106,7 +107,10 @@ export const authAPI = {
 	},
 	getSession: (options?: RequestOptions) => apiClient.get("/api/auth/get-session", {}, SessionSchema.nullable().optional(), options),
 	getPermissions: () => apiClient.get("/api/auth/permissions", {}, ApiResponseSchema(PermissionsResponseSchema.nullable().optional())),
-	signOut: () => apiClient.post("/api/auth/sign-out"),
+	signOut: async () => {
+		await apiClient.post("/api/auth/sign-out");
+		clearAllStoredReferrals();
+	},
 	updateName: (name: string) => apiClient.post("/api/auth/update-user", { name }),
 	signInWithPasskey: async () => {
 		const options = await apiClient.get<PublicKeyCredentialRequestOptionsJSON>("/api/auth/passkey/generate-authenticate-options");
@@ -186,7 +190,7 @@ export const registrationsAPI = {
 	cancel: (id: string) => apiClient.put(`/api/registrations/${id}/cancel`, {}, ApiResponseSchema(z.null()))
 };
 
-// Referrals - Requires Auth. The ones per event never redirect: a referral code is an extra and must not get in the way of a registration.
+// Referrals - Requires Auth. The ones that the event page and the form use never redirect: a referral code is an extra and must not get in the way of a registration.
 export const referralsAPI = {
 	/** The signed-in user's own code. Only backends that tell an event's `salePhase` have this and the referral source. */
 	getMine: (eventId: string) => apiClient.get(`/api/events/${eventId}/referral`, {}, ApiResponseSchema(MyReferralSchema), { skipAuthRedirect: true }),
@@ -202,7 +206,7 @@ export const referralsAPI = {
 
 	getStats: (regId: string) => apiClient.get(`/api/registrations/referral-stats/${regId}`, {}, ApiResponseSchema(RegistrationStatsSchema)),
 
-	validate: (data: ReferralValidateRequest) => apiClient.post("/api/referrals/validate", data, ApiResponseSchema(ReferralValidationSchema)),
+	validate: (data: ReferralValidateRequest) => apiClient.post("/api/referrals/validate", data, ApiResponseSchema(ReferralValidationSchema), { skipAuthRedirect: true }),
 
 	getRanking: (eventId: string, limit?: number) => apiClient.get("/api/referrals/ranking", { eventId, limit }, ApiResponseSchema(PublicReferralRankingDataSchema))
 };

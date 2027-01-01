@@ -258,14 +258,15 @@ class APIClient {
 		return response.blob();
 	}
 
-	async post<T>(endpoint: string, data?: unknown, schema?: z.ZodType<T>): Promise<T> {
+	async post<T>(endpoint: string, data?: unknown, schema?: z.ZodType<T>, requestOptions?: RequestOptions): Promise<T> {
 		return this.request<T>(
 			endpoint,
 			{
 				method: "POST",
 				body: data ? JSON.stringify(data) : "{}"
 			},
-			schema
+			schema,
+			requestOptions
 		);
 	}
 

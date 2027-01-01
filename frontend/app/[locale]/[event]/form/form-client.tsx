@@ -14,7 +14,7 @@ import { isHttpStatus } from "@/lib/types/client";
 import type { FormDataType } from "@/lib/types/data";
 import { focusFormField, getFormErrorMessages, getFormErrorsFromApiError, normalizeTicketFormFields, toFormData } from "@/lib/utils/formFields";
 import { getLocalizedText } from "@/lib/utils/localization";
-import { clearStoredReferral, readStoredReferral, rememberReferralLink, resolveFormReferralCode, storeTypedReferralCode } from "@/lib/utils/referral-link";
+import { claimStoredReferral, clearStoredReferral, readStoredReferral, rememberReferralLink, resolveFormReferralCode, storeTypedReferralCode } from "@/lib/utils/referral-link";
 import { isTicketExpired, isTicketNotYetAvailable } from "@/lib/utils/sale-phase";
 import { serverNow } from "@/lib/utils/server-clock";
 import { legacyTicketSelectionStorageKey, readStoredTicketSelection, ticketSelectionStorageKey } from "@/lib/utils/ticketSelection";
@@ -408,7 +408,7 @@ function RegistrationFormView({
 	);
 }
 
-export default function FormPage() {
+export default function FormPage({ userId }: { userId: string }) {
 	const router = useRouter();
 	const locale = useLocale();
 	const pathname = usePathname();
@@ -617,7 +617,6 @@ export default function FormPage() {
 				dispatchFormPage({ type: "ticketLoaded", ticketId: parsedData.ticketId });
 				eventIdRef.current = parsedData.eventId;
 
-				rememberReferralLink(eventSlug);
 				const fillInReferralCode = (accountCode: string | null) => {
 					if (referralEditedRef.current) return;
 					dispatchAutosavedForm({ type: "setReferralCode", referralCode: resolveFormReferralCode(readStoredReferral(eventSlug), accountCode, Date.now()) });
@@ -690,8 +689,10 @@ export default function FormPage() {
 			}
 		}
 
+		rememberReferralLink(eventSlug);
+		claimStoredReferral(eventSlug, userId);
 		void initForm();
-	}, [eventSlug, t.noTicketAlert, t.eventNotFound, t.ticketSaleEnded, t.ticketNotYetAvailable, t.ticketSoldOut, t.unknownError, t.loadTicketFailed, t.loadFormFieldsFailed]);
+	}, [eventSlug, userId, t.noTicketAlert, t.eventNotFound, t.ticketSaleEnded, t.ticketNotYetAvailable, t.ticketSoldOut, t.unknownError, t.loadTicketFailed, t.loadFormFieldsFailed]);
 
 	// Look up who the code belongs to so the form can show the referrer next to it.
 	useEffect(() => {

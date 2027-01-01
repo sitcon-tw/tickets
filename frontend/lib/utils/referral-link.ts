@@ -1,35 +1,49 @@
 import { z } from "zod/v4";
 
 /**
- * What this browser knows about the referral code of an event, until the visitor registers:
- * the link they came from, and what they did with the code in the registration form.
+ * What this browser knows about the referral code of an event, until the visitor registers or signs out:
+ * the links they came from, and what they did with the code in the registration form.
  */
-const StoredLinkSchema = z.object({
-	/** Code of the last link, until it is saved on the account; "" = nothing left to save */
-	code: z.string().optional().catch(undefined),
-	/** When that link was opened */
-	openedAt: z.number().optional().catch(undefined)
-});
-
-const StoredReferralSchema = StoredLinkSchema.extend({
-	/** The link before the last one, which counts again when the last one turns out to be unusable */
-	previous: StoredLinkSchema.optional().catch(undefined),
+const StoredReferralSchema = z.object({
+	/**
+	 * The referral links that were opened, newest first. Older ones count again when a newer one turns out to be unusable.
+	 * `code` is "" once it is saved on the account; `openedAt` is 0 when nobody knows.
+	 */
+	links: z
+		.array(z.object({ code: z.string(), openedAt: z.number() }))
+		.optional()
+		.catch(undefined),
 	/** What the visitor entered in the form; "" = they removed the code on purpose */
 	typed: z.string().optional().catch(undefined),
-	typedAt: z.number().optional().catch(undefined)
+	typedAt: z.number().optional().catch(undefined),
+	/** Who was signed in when this was last used, and when that was */
+	userId: z.string().optional().catch(undefined),
+	usedAt: z.number().optional().catch(undefined)
 });
 type StoredReferral = z.infer<typeof StoredReferralSchema>;
 
 /** Until this was kept per event there was one code for the whole site. Only read, as it may belong to another event. */
 const LEGACY_KEY = "referralCode";
-const storageKey = (eventSlug: string) => `referral:v1:${eventSlug}`;
+const KEY_PREFIX = "referral:v1:";
+const storageKey = (eventSlug: string) => `${KEY_PREFIX}${eventSlug}`;
 
 /** As long as the autosaved answers of the form */
 const TYPED_CODE_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const MAX_CODE_LENGTH = 32;
+const MAX_LINKS = 5;
 
 /** Fired on `window` when a stored code changes, so that the login links can follow */
 export const REFERRAL_STORED_EVENT = "referralstored";
+
+/** Runs something that needs the browser's storage, which can be full or turned off. Referral codes are an extra, so that is no reason to fail. */
+function withStorage<T>(action: () => T, fallback: T): T {
+	try {
+		return action();
+	} catch (error) {
+		console.warn("Unable to access the browser's storage", error);
+		return fallback;
+	}
+}
 
 /** The code as the backend stores it, or null when it can't be one */
 export function normalizeReferralCode(input: string | null | undefined): string | null {
@@ -47,78 +61,111 @@ export function readStoredReferral(eventSlug: string): StoredReferral {
 }
 
 function updateStoredReferral(eventSlug: string, changes: StoredReferral): void {
-	try {
+	withStorage(() => {
 		localStorage.setItem(storageKey(eventSlug), JSON.stringify({ ...readStoredReferral(eventSlug), ...changes }));
 		window.dispatchEvent(new Event(REFERRAL_STORED_EVENT));
-	} catch (error) {
-		console.warn("Unable to access localStorage", error);
-	}
+	}, undefined);
 }
 
-const rememberedLinks = new Set<string>();
+const linksOnThisPage = new Set<string>();
 
 /**
- * Remembers the `?ref=` code of the current URL. The link opened last wins, so this has to tell opening a link from
- * showing the same page again: reloading or going back must not replace a link opened since then in another tab.
+ * Whether the page with this link is only shown again, by reloading or going back, rather than opened. The tab remembers
+ * which links it has dealt with, because a page that was reloaded before it had finished loading never got that far.
+ */
+function isShownAgain(link: string): boolean {
+	const key = `${KEY_PREFIX}${link}`;
+	const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+	const isKnown = withStorage(() => sessionStorage.getItem(key) !== null, false);
+	withStorage(() => sessionStorage.setItem(key, "1"), undefined);
+	return isKnown && (navigation?.type === "reload" || navigation?.type === "back_forward");
+}
+
+/**
+ * Remembers the `?ref=` code of the current URL. Call this first thing on a page, the visitor may not wait for it to load.
+ * The link opened last wins, so showing a page again must not replace a link opened since then in another tab.
  */
 export function rememberReferralLink(eventSlug: string): void {
-	if (readStoredReferral(eventSlug).code === undefined) {
-		try {
-			const legacyCode = normalizeReferralCode(localStorage.getItem(LEGACY_KEY));
-			if (legacyCode) updateStoredReferral(eventSlug, { code: legacyCode });
-		} catch (error) {
-			console.warn("Unable to access localStorage", error);
+	let { links } = readStoredReferral(eventSlug);
+	if (!links) {
+		const legacyCode = normalizeReferralCode(withStorage(() => localStorage.getItem(LEGACY_KEY), null));
+		if (legacyCode) {
+			links = [{ code: legacyCode, openedAt: 0 }];
+			updateStoredReferral(eventSlug, { links });
 		}
 	}
 
 	const code = normalizeReferralCode(new URLSearchParams(window.location.search).get("ref"));
 	const link = `${eventSlug}:${code}`;
-	if (!code || rememberedLinks.has(link)) return;
-	rememberedLinks.add(link);
+	if (!code || linksOnThisPage.has(link)) return;
+	linksOnThisPage.add(link);
+	if (isShownAgain(link)) return;
 
-	const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-	if (navigation?.type === "reload" || navigation?.type === "back_forward") return;
-	const { code: previousCode, openedAt } = readStoredReferral(eventSlug);
-	updateStoredReferral(eventSlug, { code, openedAt: Date.now(), previous: { code: previousCode, openedAt } });
+	const earlierLinks = (links ?? []).filter(earlier => earlier.code !== code);
+	updateStoredReferral(eventSlug, { links: [{ code, openedAt: Date.now() }, ...earlierLinks].slice(0, MAX_LINKS) });
 }
 
 /** The code of the last link that is not saved on the account yet */
-export const getPendingReferralCode = (eventSlug: string): string | null => readStoredReferral(eventSlug).code || null;
+export const getPendingReferralCode = (eventSlug: string): string | null => readStoredReferral(eventSlug).links?.[0]?.code || null;
 
-/** The code is saved on the account: don't send it again. Leaves a newer one alone. */
+/** The code is saved on the account: don't send it again, nor the links before it. Leaves a newer one alone. */
 export function settleReferralCode(eventSlug: string, code: string): void {
-	if (getPendingReferralCode(eventSlug) === code) updateStoredReferral(eventSlug, { code: "", previous: undefined });
+	const { links = [] } = readStoredReferral(eventSlug);
+	const index = links.findIndex(link => link.code === code);
+	if (index !== -1) updateStoredReferral(eventSlug, { links: [...links.slice(0, index), { ...links[index], code: "" }] });
 }
 
 /**
  * The code can't be used. That is often someone's own link, opened to see where it leads, so it must be as if they never
- * had opened it: an earlier link and what they entered in the form still count.
+ * had opened it: earlier links and what they entered in the form still count.
  */
 export function dropReferralCode(eventSlug: string, code: string): void {
-	const { code: storedCode, previous } = readStoredReferral(eventSlug);
-	if (storedCode === code) updateStoredReferral(eventSlug, { code: previous?.code ?? "", openedAt: previous?.openedAt, previous: undefined });
+	const { links = [] } = readStoredReferral(eventSlug);
+	updateStoredReferral(eventSlug, { links: links.filter(link => link.code !== code) });
 }
 
 /** Remembers what the visitor entered in the form, also when they removed the code */
 export const storeTypedReferralCode = (eventSlug: string, typed: string): void => updateStoredReferral(eventSlug, { typed, typedAt: Date.now() });
 
-/** Forgets everything once the visitor has registered */
+/**
+ * Call this as soon as it is known who is signed in. Someone else may have used this browser before without signing out.
+ * What they left behind is not for this person, except for links opened after them, which may be how this person got here.
+ */
+export function claimStoredReferral(eventSlug: string, userId: string): void {
+	const { userId: previousUserId, usedAt = 0, links } = readStoredReferral(eventSlug);
+	const isSomeoneElse = previousUserId !== undefined && previousUserId !== userId;
+	updateStoredReferral(eventSlug, {
+		...(isSomeoneElse && { links: links?.filter(link => link.openedAt > usedAt), typed: undefined, typedAt: undefined }),
+		userId,
+		usedAt: Date.now()
+	});
+}
+
+/** Forgets the event's code once the visitor has registered */
 export function clearStoredReferral(eventSlug: string): void {
-	try {
+	withStorage(() => {
 		localStorage.removeItem(storageKey(eventSlug));
 		localStorage.removeItem(LEGACY_KEY);
-	} catch (error) {
-		console.warn("Unable to access localStorage", error);
-	}
+	}, undefined);
+}
+
+/** Forgets the codes of all events when someone signs out, so that the next person doesn't get them */
+export function clearAllStoredReferrals(): void {
+	withStorage(() => {
+		const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+		for (const key of keys) if (key?.startsWith(KEY_PREFIX)) localStorage.removeItem(key);
+		localStorage.removeItem(LEGACY_KEY);
+	}, undefined);
 }
 
 /**
  * The code to fill in on the registration form: the link the visitor just opened, then what they entered in the form
  * before, then the code saved on their account.
  */
-export function resolveFormReferralCode({ code, openedAt = 0, typed, typedAt = 0 }: StoredReferral, accountCode: string | null, now: number): string {
-	if (typed !== undefined && typedAt >= openedAt && now - typedAt < TYPED_CODE_LIFETIME_MS) return typed;
-	return code || accountCode || "";
+export function resolveFormReferralCode({ links, typed, typedAt = 0 }: StoredReferral, accountCode: string | null, now: number): string {
+	const link = links?.[0];
+	if (typed !== undefined && typedAt >= (link?.openedAt ?? 0) && now - typedAt < TYPED_CODE_LIFETIME_MS) return typed;
+	return link?.code || accountCode || "";
 }
 
 export const buildReferralUrl = (origin: string, locale: string, eventSlug: string, code: string): string => `${origin}/${locale}/${encodeURIComponent(eventSlug)}?ref=${encodeURIComponent(code)}`;

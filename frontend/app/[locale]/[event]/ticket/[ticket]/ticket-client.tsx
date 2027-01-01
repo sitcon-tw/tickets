@@ -8,7 +8,7 @@ import { Link, useRouter } from "@/i18n/navigation";
 import { authAPI, eventsAPI, invitationCodesAPI, ticketsAPI } from "@/lib/api/endpoints";
 import { saveReferralSource } from "@/lib/api/referral-source";
 import { getLoginHref } from "@/lib/utils/login-url";
-import { rememberReferralLink } from "@/lib/utils/referral-link";
+import { claimStoredReferral, rememberReferralLink } from "@/lib/utils/referral-link";
 import { isTicketExpired, isTicketNotYetAvailable, isTicketSoldOut } from "@/lib/utils/sale-phase";
 import { serverNow } from "@/lib/utils/server-clock";
 import { writeStoredTicketSelection } from "@/lib/utils/ticketSelection";
@@ -168,7 +168,6 @@ export default function SetTicket() {
 		try {
 			const foundEvent = await eventsAPI.findBySlug(eventSlug);
 			if (foundEvent) {
-				rememberReferralLink(eventSlug);
 				return { ok: true, event: foundEvent };
 			}
 			showAlert(t.eventNotFound, "error");
@@ -257,6 +256,7 @@ export default function SetTicket() {
 	);
 
 	useEffect(() => {
+		rememberReferralLink(params.event as string);
 		// Stay in the loading state until the event, the ticket and any invite-code check are all settled,
 		// so a half-finished load never flashes an error screen.
 		// A failed session check is not treated as signed out; the form checks again.
@@ -271,7 +271,10 @@ export default function SetTicket() {
 				return;
 			}
 			const { event } = eventResult;
-			if (sessionData && event.salePhase) void saveReferralSource(params.event as string, event.id);
+			if (sessionData && sessionData !== "unknown") {
+				claimStoredReferral(params.event as string, sessionData.user.id);
+				if (event.salePhase) void saveReferralSource(params.event as string, event.id);
+			}
 			const isValid = await handleTicketSelect(ticketData, event.id);
 			if (!isValid) return;
 			if (sessionData) {

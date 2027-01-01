@@ -137,7 +137,6 @@ export default function Main() {
 				}
 
 				const nextLoadedAt = serverNow();
-				rememberReferralLink(eventSlug);
 
 				const nextEventDescription = getLocalizedText(foundEvent.description, locale);
 
@@ -181,6 +180,7 @@ export default function Main() {
 			}
 		}
 
+		rememberReferralLink(eventSlug);
 		void fetchEvent();
 
 		const invitationCode = new URLSearchParams(window.location.search).get("inv");
