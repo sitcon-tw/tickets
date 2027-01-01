@@ -8,7 +8,8 @@
 		"build": "next build",
 		"dev": "next dev --inspect",
 		"lint": "oxlint --type-aware",
-		"start": "next start"
+		"start": "next start",
+		"test": "node --import ./tests/setup.mjs --test \"tests/**/*.test.ts\""
 	},
 	"overrides": {
 		"@types/react": "19.3.0",

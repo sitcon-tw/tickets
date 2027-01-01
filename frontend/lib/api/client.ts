@@ -1,4 +1,5 @@
 import { ApiResponseError, HttpError, type APIError, type RetryConfig } from "@/lib/types/client";
+import { noteServerDate } from "@/lib/utils/server-clock";
 import { toText } from "@/lib/utils/text";
 import { z } from "zod/v4";
 
@@ -194,6 +195,7 @@ class APIClient {
 
 	private async requestAttempt<T>(endpoint: string, url: string, config: RequestInit, schema?: z.ZodType<T>, requestOptions?: RequestOptions): Promise<T> {
 		const response = await this.fetchWithTimeout(url, config);
+		noteServerDate(response.headers.get("date"));
 		if (!response.ok) {
 			throw await this.getResponseError(response, requestOptions);
 		}
@@ -267,14 +269,15 @@ class APIClient {
 		);
 	}
 
-	async put<T>(endpoint: string, data?: unknown, schema?: z.ZodType<T>): Promise<T> {
+	async put<T>(endpoint: string, data?: unknown, schema?: z.ZodType<T>, requestOptions?: RequestOptions): Promise<T> {
 		return this.request<T>(
 			endpoint,
 			{
 				method: "PUT",
 				body: data ? JSON.stringify(data) : "{}"
 			},
-			schema
+			schema,
+			requestOptions
 		);
 	}
 
