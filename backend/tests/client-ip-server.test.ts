@@ -6,7 +6,7 @@ import { magicLink } from "better-auth/plugins";
 import assert from "assert/strict";
 import { randomInt, randomUUID } from "crypto";
 import { after, before, test } from "node:test";
-import { createTestUser } from "./helpers/app";
+import { assertTestDatabase, createTestUser } from "./helpers/app";
 import { FRONTEND_URI, startServer, TURNSTILE_TOKEN } from "./helpers/server";
 
 const RATE_LIMIT_MAX = 20;
@@ -16,6 +16,8 @@ const EMAIL_DOMAIN = "client-ip-server-test.example.com";
 
 const userIds: string[] = [];
 let server: Awaited<ReturnType<typeof startServer>>;
+
+assertTestDatabase();
 
 before(async () => {
 	server = await startServer({ RATE_LIMIT_MAX: String(RATE_LIMIT_MAX) });
