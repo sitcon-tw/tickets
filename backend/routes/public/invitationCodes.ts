@@ -178,7 +178,8 @@ const invitationCodesRoutes: FastifyPluginAsync = async fastify => {
 							id: invitationCode.id,
 							code: invitationCode.code,
 							name: invitationCode.name,
-							usedCount: invitationCode.usedCount,
+							// Codes counted wrongly before can be below zero, which the response does not allow
+							usedCount: Math.max(0, invitationCode.usedCount),
 							usageLimit: invitationCode.usageLimit,
 							validFrom: invitationCode.validFrom,
 							validUntil: invitationCode.validUntil,

@@ -500,6 +500,8 @@ const adminInvitationCodesRoutes: FastifyPluginAsync = async (fastify, _options)
 
 				const invitationCodes = rawInvitationCodes.map(code => ({
 					...code,
+					// Codes counted wrongly before can be below zero, which would fail the whole list
+					usedCount: Math.max(0, code.usedCount),
 					createdAt: code.createdAt,
 					updatedAt: code.updatedAt,
 					validFrom: code.validFrom ?? null,
