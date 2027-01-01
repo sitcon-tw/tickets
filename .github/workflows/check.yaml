@@ -1,8 +1,17 @@
-name: Format Check
+name: Check
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Every commit on main is deployed, so each one keeps its own result
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # winston-bot:
@@ -14,16 +23,63 @@ jobs:
   #       with:
   #         exts: md
   #         github_token: ${{ secrets.GITHUB_TOKEN }}
-  prettier:
-    name: 📰 Prettier 格式化檢查
+  lint:
+    name: 📰 格式與 lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v3
-      - name: Install Node.js
-        uses: actions/setup-node@v3
-        with:
-          node-version: "22"
-      - name: Install dependencies
-        run: npm install prettier
-      - name: Run Prettier check
-        run: npx prettier --check .
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Prettier
+        run: pnpm check-format
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: pnpm lint
+
+  test:
+    name: 🧪 型別檢查與測試
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: sitcontix
+          POSTGRES_PASSWORD: sitcontix
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U sitcontix" --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      # Throwaway values for the database container above
+      POSTGRES_URI: postgresql://sitcontix:sitcontix@127.0.0.1:5432/sitcontix_ci_test
+      BETTER_AUTH_SECRET: ci-only-not-a-secret
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Build types
+        run: pnpm --filter types build
+      - name: Test types
+        run: pnpm --filter types test
+      - name: Type-check backend
+        run: pnpm --filter backend type-check
+      - name: Create the test database
+        run: pnpm --filter backend exec prisma db push
+      - name: Test backend
+        run: pnpm --filter backend test
+      # The setup in docs/local-development.md must work and leave no migration pending
+      - name: Build the local development database
+        run: |
+          pnpm --filter backend dev:db sitcontix_ci_dev
+          POSTGRES_URI="${POSTGRES_URI/sitcontix_ci_test/sitcontix_ci_dev}" pnpm --filter backend exec prisma migrate deploy
+
+  build:
+    name: 📦 前端 build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Build frontend
+        run: pnpm --filter frontend build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
