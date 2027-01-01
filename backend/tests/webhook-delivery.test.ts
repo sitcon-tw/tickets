@@ -188,15 +188,15 @@ void test("resends confirmed registrations to a public endpoint", async t => {
 	assert.equal(endpoint.requests.length, 11);
 });
 
-void test("resending gives up on a registration after 10 seconds, sooner than a notification sent while registering", { timeout: 10_000 }, async t => {
+void test("resending gives up on a registration after 15 seconds, sooner than a notification sent while registering", { timeout: 10_000 }, async t => {
 	treatLoopbackAsPublic(t);
 	resolveHost(t, "127.0.0.1");
 	const decode = t.mock.method(TextDecoder.prototype, "decode");
-	const unanswered: ServerResponse[] = [];
+	const held = new Map<number, ServerResponse>();
 	const endpoint = await startEndpoint(t, (request, response) => {
-		// Two requests are never answered, one answer stops in the middle of the headers and one in the middle of the body
+		// The test decides when to answer three of the requests. One answer stops in the middle of the headers and one in the middle of the body.
 		const count = endpoint.requests.length;
-		if (count === 2 || count === 12) unanswered.push(response);
+		if (count === 2 || count === 8 || count === 12) held.set(count, response);
 		else if (count === 4) request.socket.write("HTTP/1.1 200");
 		else if (count === 6) response.write("partial");
 		else response.end("ok");
@@ -206,12 +206,18 @@ void test("resending gives up on a registration after 10 seconds, sooner than a 
 	await prisma.$disconnect(); // Idle connections hold timers of the real clock, which the mocked one cannot clear
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 
-	const resent = resendConfirmedRegistrations(event.id);
+	const sentSoFar = async (count: number) => (await prisma.webhookDelivery.count({ where: { status: "success" } })) === count;
+	let settled = false;
+	const resent = resendConfirmedRegistrations(event.id).finally(() => (settled = true));
 	await waitFor(() => decode.mock.calls.some(call => call.result === "partial"));
 	// Recorded before the clock moves, because Prisma uses the same timers to limit its transactions
-	await waitFor(async () => (await prisma.webhookDelivery.count({ where: { status: "success" } })) === 7);
+	await waitFor(() => sentSoFar(6));
 	await waitFor(() => endpoint.requests.length === 10);
-	t.mock.timers.tick(10_000);
+	t.mock.timers.tick(14_999);
+	held.get(8)?.end("ok"); // Just in time
+	await waitFor(() => sentSoFar(7));
+	assert.equal(settled, false);
+	t.mock.timers.tick(1);
 
 	const first = await resent;
 	assert.deepEqual({ ...first, nextCursor: null }, { sent: 8, failed: 2, total: 11, nextCursor: null });
@@ -220,9 +226,9 @@ void test("resending gives up on a registration after 10 seconds, sooner than a 
 	assert.deepEqual(await resendConfirmedRegistrations(event.id, first.nextCursor), { sent: 1, failed: 0, total: 11, nextCursor: null });
 
 	const dispatched = dispatchWebhook(event.id, "registration_cancelled", notification);
-	await waitFor(() => unanswered.length === 2);
+	await waitFor(() => held.has(12));
 	t.mock.timers.tick(29_999);
-	unanswered[1]?.end("ok");
+	held.get(12)?.end("ok");
 	assert.equal(await dispatched, true);
 });
 

@@ -39,8 +39,9 @@ const OBSERVATION_PERIOD_MS = 20 * 60 * 1000; // 20 minutes
 const MAX_CONSECUTIVE_FAILURE_PERIODS = 3; // Auto-disable after 3 consecutive 20-min failure periods
 const REDIRECT_STATUS_CODES = [301, 302, 303, 307, 308];
 const RESEND_BATCH_SIZE = 10; // Registrations sent in parallel per resend request
-// A batch is answered after its slowest delivery, and the browser and the Next.js proxy stop waiting for that answer after 30 seconds
-const RESEND_TIMEOUT_MS = 10 * 1000;
+// A batch is answered after its slowest delivery. The browser and the Next.js proxy stop waiting after 30 seconds, which has to cover the
+// database queries as well. Longer than the 10 seconds allowed for connecting, so a connection problem is still reported as one.
+const RESEND_TIMEOUT_MS = 15 * 1000;
 
 /**
  * Test webhook endpoint connectivity
