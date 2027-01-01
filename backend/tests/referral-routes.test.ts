@@ -57,17 +57,17 @@ void test("the success page shows the same code after cancelling and registering
 	const ranking = await request(publicApp, user, "GET", `/referrals/ranking?eventId=${event.id}`);
 	assert.deepEqual([ranking.data.currentUserRank, ranking.data.currentUserReferralCount, ranking.data.totalParticipants], [1, 1, 1]);
 	const validation = await request(publicApp, null, "POST", "/referrals/validate", { code: referral.code, eventId: event.id });
-	assert.deepEqual(validation.data, { isValid: true, referrerName: "Alice" });
+	assert.deepEqual(validation.data, { isValid: true, isOwnCode: false, referrerName: "Alice" });
 });
 
-void test("an older code of someone with a ticket is valid, one of someone without a ticket is not yet", async () => {
+void test("an older code is valid, whether or not its owner has a ticket", async () => {
 	const [user, event] = [await createTestUser({ name: "Dave" }), await createTestEvent()];
 	const oldCode = await createOldCode(await register(user, event, { status: "cancelled" }));
 	const validate = async () => (await request(publicApp, null, "POST", "/referrals/validate", { code: oldCode.code, eventId: event.id })).data;
 
-	assert.deepEqual(await validate(), { isValid: false, referrerName: null });
+	assert.deepEqual(await validate(), { isValid: true, isOwnCode: false, referrerName: "Dave" });
 	await register(user, event);
-	assert.deepEqual(await validate(), { isValid: true, referrerName: "Dave" });
+	assert.deepEqual(await validate(), { isValid: true, isOwnCode: false, referrerName: "Dave" });
 });
 
 void test("a code that was switched off is not shown", async () => {

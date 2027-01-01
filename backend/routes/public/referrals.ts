@@ -1,27 +1,319 @@
 import prisma from "#config/database";
 import { auth } from "#lib/auth";
 import { tracer } from "#lib/tracing";
+import { requireAuth } from "#middleware/auth";
 import { publicReferralSchemas, referralSchemas } from "#schemas";
+import { eventRefWhere } from "#utils/event-ref";
+import { canViewReferralCode, getEventSaleStatus } from "#utils/event-sale";
 import { logger } from "#utils/logger";
-import { getOrCreateReferral, referralOwnerId } from "#utils/referral";
-import { errorResponse, forbiddenResponse, notFoundResponse, successResponse, unauthorizedResponse } from "#utils/response";
+import { getOrCreateReferral, getReferralStandings, isRanked, ownedReferralsWhere, type ReferralStanding } from "#utils/referral";
+import { findUsableReferral, getReferralSource, REFERRAL_CODE_ERRORS, saveReferralSource } from "#utils/referral-source";
+import { errorResponse, notFoundResponse, successResponse, validationErrorResponse } from "#utils/response";
 import { SpanStatusCode } from "@opentelemetry/api";
-import { LocalizedTextSchema, RegistrationStatusSchema } from "@sitcontix/types";
-import type { FastifyPluginAsync } from "fastify";
+import { LocalizedTextSchema, RegistrationStatusSchema, type MyReferralStats } from "@sitcontix/types";
+import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { fromNodeHeaders } from "better-auth/node";
 
 const componentLogger = logger.child({ component: "public/referrals" });
 
+/** The event an `:id` in the URL points at, with what decides whether referral codes are available yet */
+const findEvent = async (ref: string) =>
+	prisma.event.findFirst({
+		where: { ...(await eventRefWhere(ref)), isActive: true },
+		select: {
+			id: true,
+			slug: true,
+			preRegistrationStart: true,
+			tickets: { select: { isActive: true, hidden: true, requireInviteCode: true, saleStart: true, saleEnd: true } }
+		}
+	});
+
+const userHasTicket = async (userId: string, eventId: string): Promise<boolean> =>
+	(await prisma.registration.findFirst({ where: { userId, eventId, status: "confirmed" }, select: { id: true } })) !== null;
+
+/** Someone's own confirmed registration. The endpoints that take a registration id are for its owner only. */
+const findOwnTicket = async (id: string, userId: string) =>
+	prisma.registration.findFirst({ where: { id, userId, status: "confirmed" }, select: { email: true, event: { select: { id: true, slug: true } } } });
+
+/** Same format the frontend builds: /{locale}/{event slug or last 6 chars of the event id}?ref={code} */
+const buildReferralLink = (event: { id: string; slug: string | null }, code: string): string => {
+	const baseUrl = process.env.FRONTEND_URI || "http://localhost:4321";
+	return `${baseUrl}/zh-Hant/${encodeURIComponent(event.slug || event.id.slice(-6))}?ref=${encodeURIComponent(code)}`;
+};
+
+const maskEmail = (email: string): string =>
+	email.replace(/^(.{1,2}).*?(@.+)$/, (match, start, domain) => {
+		const maskedLength = Math.max(3, match.length - start.length - domain.length);
+		return start + "*".repeat(maskedLength) + domain;
+	});
+
+/** Who registered with any of someone's codes. Follows the rules of `getReferralStandings`, so the numbers match the ranking. */
+async function getPersonalStats(userId: string, eventId: string): Promise<MyReferralStats> {
+	const [hasTicket, usages] = await Promise.all([
+		userHasTicket(userId, eventId),
+		prisma.referralUsage.findMany({
+			where: { referral: { ...ownedReferralsWhere(userId, eventId), isActive: true }, registration: { userId: { not: userId } } },
+			select: { id: true, usedAt: true, registration: { select: { status: true, email: true, ticket: { select: { name: true } } } } },
+			distinct: ["registrationId"],
+			orderBy: { usedAt: "desc" }
+		})
+	]);
+
+	return {
+		hasTicket,
+		totalReferrals: usages.length,
+		successfulReferrals: usages.filter(usage => usage.registration.status === "confirmed").length,
+		referralList: usages.map(({ id, usedAt, registration }) => ({
+			// Usage id, not the referred person's registration id (registration ids must stay private)
+			id,
+			status: RegistrationStatusSchema.parse(registration.status),
+			ticketName: LocalizedTextSchema.parse(registration.ticket.name),
+			registeredAt: usedAt,
+			email: maskEmail(registration.email)
+		}))
+	};
+}
+
+const STANDINGS_TTL_MS = 5000;
+const recentStandings = new Map<string, Promise<ReferralStanding[]>>();
+
+/**
+ * Standings for the public ranking, shared for a few seconds. Counting a few thousand codes keeps the process busy for
+ * tens of milliseconds, which would slow down registrations if everyone who opens the ranking meanwhile caused it.
+ */
+function getRecentStandings(eventId: string): Promise<ReferralStanding[]> {
+	let standings = recentStandings.get(eventId);
+	if (!standings) {
+		standings = getReferralStandings(eventId);
+		recentStandings.set(eventId, standings);
+		const forget = () => recentStandings.delete(eventId);
+		standings.catch(forget);
+		setTimeout(forget, STANDINGS_TTL_MS).unref();
+	}
+	return standings;
+}
+
+/** The signed-in user on an endpoint that also works without signing in */
+async function optionalUserId(request: FastifyRequest): Promise<string | null> {
+	try {
+		const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
+		return session?.user.id ?? null;
+	} catch {
+		return null;
+	}
+}
+
 const referralRoutes: FastifyPluginAsync = async fastify => {
-	// 獲取專屬推薦連結
+	// 自己在活動的推薦碼，第一次取得時建立
+	fastify.withTypeProvider<ZodTypeProvider>().get(
+		"/events/:id/referral",
+		{
+			preHandler: requireAuth,
+			schema: publicReferralSchemas.getMyReferral
+		},
+		async (request, reply) => {
+			const span = tracer.startSpan("route.referrals.get_my_referral", {
+				attributes: {
+					"event.lookup_id": request.params.id
+				}
+			});
+
+			try {
+				const userId = request.user!.id;
+				span.setAttribute("user.id", userId);
+
+				const event = await findEvent(request.params.id);
+				if (!event) {
+					span.setStatus({ code: SpanStatusCode.ERROR, message: "Event not found" });
+					const { response, statusCode } = notFoundResponse("活動不存在或已關閉");
+					return reply.code(statusCode).send(response);
+				}
+				span.setAttribute("event.id", event.id);
+
+				const { salePhase } = getEventSaleStatus(event, event.tickets, new Date());
+				const hasTicket = await userHasTicket(userId, event.id);
+				span.setAttribute("event.sale_phase", salePhase);
+				span.setAttribute("user.has_ticket", hasTicket);
+
+				if (!canViewReferralCode(salePhase, hasTicket)) {
+					span.setStatus({ code: SpanStatusCode.OK });
+					return successResponse({ available: false, hasTicket, referralCode: null, referralLink: null });
+				}
+
+				span.addEvent("referral.get_or_create");
+				const referral = await getOrCreateReferral(userId, event.id);
+				span.setAttribute("referral.id", referral.id);
+
+				if (!referral.isActive) {
+					span.setStatus({ code: SpanStatusCode.ERROR, message: "Referral is inactive" });
+					const { response, statusCode } = notFoundResponse("推薦碼已停用");
+					return reply.code(statusCode).send(response);
+				}
+
+				span.setStatus({ code: SpanStatusCode.OK });
+				return successResponse({ available: true, hasTicket, referralCode: referral.code, referralLink: buildReferralLink(event, referral.code) });
+			} catch (error) {
+				componentLogger.error({ error }, "Get my referral error");
+				span.recordException(error as Error);
+				span.setStatus({ code: SpanStatusCode.ERROR, message: "Failed to get referral code" });
+				const { response, statusCode } = errorResponse("INTERNAL_ERROR", "獲取推薦碼失敗", null, 500);
+				return reply.code(statusCode).send(response);
+			} finally {
+				span.end();
+			}
+		}
+	);
+
+	// 自己在活動的推薦成果，合併本人所有的推薦碼
+	fastify.withTypeProvider<ZodTypeProvider>().get(
+		"/events/:id/referral/stats",
+		{
+			preHandler: requireAuth,
+			schema: publicReferralSchemas.getMyReferralStats
+		},
+		async (request, reply) => {
+			const span = tracer.startSpan("route.referrals.get_my_referral_stats", {
+				attributes: {
+					"event.lookup_id": request.params.id
+				}
+			});
+
+			try {
+				const userId = request.user!.id;
+				span.setAttribute("user.id", userId);
+
+				const event = await findEvent(request.params.id);
+				if (!event) {
+					span.setStatus({ code: SpanStatusCode.ERROR, message: "Event not found" });
+					const { response, statusCode } = notFoundResponse("活動不存在或已關閉");
+					return reply.code(statusCode).send(response);
+				}
+				span.setAttribute("event.id", event.id);
+
+				const stats = await getPersonalStats(userId, event.id);
+				span.setAttribute("referral.total_count", stats.totalReferrals);
+				span.setAttribute("referral.successful_count", stats.successfulReferrals);
+
+				span.setStatus({ code: SpanStatusCode.OK });
+				return successResponse(stats);
+			} catch (error) {
+				componentLogger.error({ error }, "Get my referral stats error");
+				span.recordException(error as Error);
+				span.setStatus({ code: SpanStatusCode.ERROR, message: "Failed to get referral stats" });
+				const { response, statusCode } = errorResponse("INTERNAL_ERROR", "獲取推薦統計失敗", null, 500);
+				return reply.code(statusCode).send(response);
+			} finally {
+				span.end();
+			}
+		}
+	);
+
+	// 帳號在活動的推薦來源，報名表單用它帶入推薦碼
+	fastify.withTypeProvider<ZodTypeProvider>().get(
+		"/events/:id/referral-source",
+		{
+			preHandler: requireAuth,
+			schema: publicReferralSchemas.getReferralSource
+		},
+		async (request, reply) => {
+			const span = tracer.startSpan("route.referrals.get_referral_source", {
+				attributes: {
+					"event.lookup_id": request.params.id
+				}
+			});
+
+			try {
+				const userId = request.user!.id;
+				span.setAttribute("user.id", userId);
+
+				const event = await findEvent(request.params.id);
+				if (!event) {
+					span.setStatus({ code: SpanStatusCode.ERROR, message: "Event not found" });
+					const { response, statusCode } = notFoundResponse("活動不存在或已關閉");
+					return reply.code(statusCode).send(response);
+				}
+				span.setAttribute("event.id", event.id);
+
+				const source = await getReferralSource(userId, event.id);
+				span.setAttribute("referral_source.found", source !== null);
+
+				span.setStatus({ code: SpanStatusCode.OK });
+				return successResponse({ referralCode: source?.code ?? null, referrerName: source?.referrerName ?? null });
+			} catch (error) {
+				componentLogger.error({ error }, "Get referral source error");
+				span.recordException(error as Error);
+				span.setStatus({ code: SpanStatusCode.ERROR, message: "Failed to get referral source" });
+				const { response, statusCode } = errorResponse("INTERNAL_ERROR", "獲取推薦來源失敗", null, 500);
+				return reply.code(statusCode).send(response);
+			} finally {
+				span.end();
+			}
+		}
+	);
+
+	// 更新推薦來源，後來的推薦碼會取代先前的；不能用的碼不會影響已經存下的來源
+	fastify.withTypeProvider<ZodTypeProvider>().put(
+		"/events/:id/referral-source",
+		{
+			preHandler: requireAuth,
+			schema: publicReferralSchemas.updateReferralSource
+		},
+		async (request, reply) => {
+			const span = tracer.startSpan("route.referrals.update_referral_source", {
+				attributes: {
+					"event.lookup_id": request.params.id,
+					"referral.code": request.body.code
+				}
+			});
+
+			try {
+				const userId = request.user!.id;
+				span.setAttribute("user.id", userId);
+
+				const event = await findEvent(request.params.id);
+				if (!event) {
+					span.setStatus({ code: SpanStatusCode.ERROR, message: "Event not found" });
+					const { response, statusCode } = notFoundResponse("活動不存在或已關閉");
+					return reply.code(statusCode).send(response);
+				}
+				span.setAttribute("event.id", event.id);
+
+				const { error, referral } = await findUsableReferral(request.body.code, event.id, userId);
+				if (error) {
+					span.addEvent("referral_code.invalid", { "referral_code.error": error });
+					span.setStatus({ code: SpanStatusCode.ERROR, message: "Invalid referral code" });
+					const { response, statusCode } = validationErrorResponse(REFERRAL_CODE_ERRORS[error]);
+					return reply.code(statusCode).send(response);
+				}
+				span.setAttribute("referral.id", referral.id);
+
+				await saveReferralSource(userId, event.id, referral.id);
+
+				span.setStatus({ code: SpanStatusCode.OK });
+				return successResponse({ referralCode: referral.code, referrerName: referral.referrerName }, "推薦來源已更新");
+			} catch (error) {
+				componentLogger.error({ error }, "Update referral source error");
+				span.recordException(error as Error);
+				span.setStatus({ code: SpanStatusCode.ERROR, message: "Failed to update referral source" });
+				const { response, statusCode } = errorResponse("INTERNAL_ERROR", "更新推薦來源失敗", null, 500);
+				return reply.code(statusCode).send(response);
+			} finally {
+				span.end();
+			}
+		}
+	);
+
+	// 獲取專屬推薦連結（舊版前端使用，新的是 /events/:id/referral）
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/registrations/:regId/referral-link",
 		{
+			preHandler: requireAuth,
 			schema: publicReferralSchemas.getReferralLink
 		},
 		async (request, reply) => {
-			const maskedRegId = request.params.regId.length > 6 ? `${request.params.regId.slice(0, 6)}...` : request.params.regId;
+			const { regId } = request.params;
+			const maskedRegId = regId.length > 6 ? `${regId.slice(0, 6)}...` : regId;
 
 			const span = tracer.startSpan("route.referrals.get_referral_link", {
 				attributes: {
@@ -30,31 +322,12 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 			});
 
 			try {
-				const { regId } = request.params;
-
-				span.addEvent("auth.check_session");
-
-				const session = await auth.api.getSession({
-					headers: fromNodeHeaders(request.headers)
-				});
-
-				if (!session) {
-					span.setStatus({
-						code: SpanStatusCode.ERROR,
-						message: "Unauthorized"
-					});
-					const { response, statusCode } = unauthorizedResponse("請先登入");
-					return reply.code(statusCode).send(response);
-				}
+				const userId = request.user!.id;
 
 				span.addEvent("referral.fetch_registration");
+				const registration = await findOwnTicket(regId, userId);
 
-				const registration = await prisma.registration.findUnique({
-					where: { id: regId },
-					include: { event: true }
-				});
-
-				if (!registration || registration.status !== "confirmed" || registration.userId !== session.user.id) {
+				if (!registration) {
 					span.setStatus({
 						code: SpanStatusCode.ERROR,
 						message: "Registration not found or not confirmed"
@@ -63,13 +336,10 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 					return reply.code(statusCode).send(response);
 				}
 
-				span.setAttribute("registration.id", registration.id);
-				span.setAttribute("registration.status", registration.status);
-				span.setAttribute("event.id", registration.eventId);
-
+				span.setAttribute("event.id", registration.event.id);
 				span.addEvent("referral.get_or_create");
 
-				const referral = await getOrCreateReferral(session.user.id, registration.eventId);
+				const referral = await getOrCreateReferral(userId, registration.event.id);
 
 				if (!referral.isActive) {
 					span.setStatus({
@@ -82,17 +352,11 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 
 				span.setAttribute("referral.id", referral.id);
 				span.setAttribute("referral.code", referral.code);
-
-				// Same format the frontend builds: /{locale}/{event slug or last 6 chars of the event id}?ref={code}
-				const baseUrl = process.env.FRONTEND_URI || "http://localhost:4321";
-				const eventPath = registration.event.slug || registration.event.id.slice(-6);
-				const referralLink = `${baseUrl}/zh-Hant/${encodeURIComponent(eventPath)}?ref=${encodeURIComponent(referral.code)}`;
-
 				span.setStatus({ code: SpanStatusCode.OK });
 
 				return successResponse({
 					id: referral.id,
-					referralLink: referralLink,
+					referralLink: buildReferralLink(registration.event, referral.code),
 					referralCode: referral.code,
 					eventId: referral.eventId
 				});
@@ -111,14 +375,16 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 		}
 	);
 
-	// 獲取個人推薦統計
+	// 獲取個人推薦統計（舊版前端使用，新的是 /events/:id/referral/stats）
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/registrations/referral-stats/:regId",
 		{
+			preHandler: requireAuth,
 			schema: publicReferralSchemas.getReferralStats
 		},
 		async (request, reply) => {
-			const maskedRegId = request.params.regId.length > 6 ? `${request.params.regId.slice(0, 6)}...` : request.params.regId;
+			const { regId } = request.params;
+			const maskedRegId = regId.length > 6 ? `${regId.slice(0, 6)}...` : regId;
 
 			const span = tracer.startSpan("route.referrals.get_referral_stats", {
 				attributes: {
@@ -127,117 +393,32 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 			});
 
 			try {
-				const { regId } = request.params;
+				const userId = request.user!.id;
+				span.setAttribute("user.id", userId);
 
-				span.addEvent("auth.check_session");
+				span.addEvent("referral.fetch_registration");
+				const registration = await findOwnTicket(regId, userId);
 
-				const session = await auth.api.getSession({
-					headers: fromNodeHeaders(request.headers)
-				});
-
-				if (!session) {
+				if (!registration) {
 					span.setStatus({
 						code: SpanStatusCode.ERROR,
-						message: "Unauthorized"
-					});
-					const { response, statusCode } = unauthorizedResponse("請先登入");
-					return reply.code(statusCode).send(response);
-				}
-
-				span.setAttribute("user.authenticated", true);
-				span.setAttribute("user.id", session.user.id);
-
-				span.addEvent("referral.fetch");
-
-				const referral = await prisma.referral.findFirst({
-					where: {
-						registrationId: regId,
-						isActive: true
-					},
-					include: {
-						registration: true
-					}
-				});
-
-				if (!referral?.registration || referral.registration.status !== "confirmed") {
-					span.setStatus({
-						code: SpanStatusCode.ERROR,
-						message: "Referral not found"
+						message: "Registration not found or not confirmed"
 					});
 					const { response, statusCode } = notFoundResponse("找不到符合的報名記錄");
 					return reply.code(statusCode).send(response);
 				}
 
-				span.setAttribute("referral.id", referral.id);
-
-				if (referral.registration.userId !== session.user.id) {
-					span.setStatus({
-						code: SpanStatusCode.ERROR,
-						message: "Forbidden"
-					});
-					const { response, statusCode } = forbiddenResponse("您無權訪問此推薦統計");
-					return reply.code(statusCode).send(response);
-				}
-
 				span.addEvent("referral.fetch_usages");
-
-				const referralUsages = await prisma.referralUsage.findMany({
-					where: {
-						referralId: referral.id
-					},
-					select: {
-						id: true,
-						usedAt: true,
-						registration: {
-							select: {
-								id: true,
-								status: true,
-								email: true,
-								ticket: {
-									select: {
-										id: true,
-										name: true,
-										price: true
-									}
-								}
-							}
-						}
-					},
-					orderBy: {
-						usedAt: "desc"
-					}
-				});
-
-				const successfulReferrals = referralUsages.filter(usage => usage.registration.status === "confirmed");
-
-				span.setAttribute("referral.total_count", referralUsages.length);
-				span.setAttribute("referral.successful_count", successfulReferrals.length);
-
-				const referralList = referralUsages.map(usage => ({
-					// Usage id, not the referred person's registration id (registration ids must stay private)
-					id: usage.id,
-					status: RegistrationStatusSchema.parse(usage.registration.status),
-					ticketName: LocalizedTextSchema.parse(usage.registration.ticket.name),
-					registeredAt: usage.usedAt,
-					email: usage.registration.email.replace(/^(.{1,2}).*?(@.+)$/, (match, start, domain) => {
-						const maskedLength = Math.max(3, match.length - start.length - domain.length);
-						return start + "*".repeat(maskedLength) + domain;
-					})
-				}));
+				const stats = await getPersonalStats(userId, registration.event.id);
+				span.setAttribute("referral.total_count", stats.totalReferrals);
+				span.setAttribute("referral.successful_count", stats.successfulReferrals);
 
 				span.setStatus({ code: SpanStatusCode.OK });
 
 				return successResponse({
-					totalReferrals: referralUsages.length,
-					successfulReferrals: successfulReferrals.length,
-					referralList: referralList,
-					referrerInfo: {
-						id: referral.registration.id,
-						email: referral.registration.email.replace(/^(.{1,2}).*?(@.+)$/, (match, start, domain) => {
-							const maskedLength = Math.max(3, match.length - start.length - domain.length);
-							return start + "*".repeat(maskedLength) + domain;
-						})
-					}
+					...stats,
+					// The frontend requires this object but shows none of it, so the id is the user's own, not their registration's
+					referrerInfo: { id: userId, email: maskEmail(registration.email) }
 				});
 			} catch (error) {
 				componentLogger.error({ error }, "Get referral stats error");
@@ -269,40 +450,19 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 			});
 
 			try {
-				const { code: referralCode, eventId } = request.body;
+				const { code, eventId } = request.body;
 
 				span.addEvent("referral.validate");
 
-				const referral = await prisma.referral.findFirst({
-					where: {
-						code: referralCode,
-						eventId: eventId,
-						isActive: true
-					},
-					include: {
-						registration: { select: { userId: true } }
-					}
-				});
-
-				// Checked through the owner, because the code may still point at a registration they cancelled before getting a new one
-				const ownerId = referral && referralOwnerId(referral);
-				const referrer = ownerId
-					? await prisma.user.findFirst({
-							where: { id: ownerId, registrations: { some: { eventId, status: "confirmed" } } },
-							select: { name: true }
-						})
-					: null;
-
-				if (referral) {
-					span.setAttribute("referral.id", referral.id);
-					span.setAttribute("referral.referrer_has_ticket", referrer !== null);
-				}
+				const { error, referral } = await findUsableReferral(code, eventId, await optionalUserId(request));
+				span.setAttribute("referral.is_valid", !error);
 
 				span.setStatus({ code: SpanStatusCode.OK });
 
 				return successResponse({
-					isValid: referrer !== null,
-					referrerName: referrer?.name ?? null
+					isValid: !error,
+					isOwnCode: error === "own",
+					referrerName: referral?.referrerName ?? null
 				});
 			} catch (error) {
 				componentLogger.error({ error }, "Validate referral code error");
@@ -337,57 +497,14 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 
 			try {
 				// Get the current user's session (optional - may not be logged in)
-				let currentUserId: string | null = null;
-				try {
-					const session = await auth.api.getSession({
-						headers: fromNodeHeaders(request.headers)
-					});
-					currentUserId = session?.user?.id || null;
-				} catch {
-					// User not logged in, that's fine for public endpoint
-				}
+				const currentUserId = await optionalUserId(request);
 
 				span.addEvent("referral.fetch_rankings");
 
-				// Get all referrals for this event with their usage counts
-				const referralsWithCounts = await prisma.referral.findMany({
-					where: {
-						eventId: eventId,
-						isActive: true,
-						registration: {
-							status: "confirmed"
-						}
-					},
-					include: {
-						registration: {
-							select: {
-								id: true,
-								userId: true,
-								user: {
-									select: {
-										name: true
-									}
-								}
-							}
-						},
-						_count: {
-							select: {
-								referredUsers: {
-									where: {
-										registration: {
-											status: "confirmed"
-										}
-									}
-								}
-							}
-						}
-					}
-				});
+				const standings = await getRecentStandings(eventId);
+				const ranked = standings.filter(isRanked);
 
-				// Filter to only those with at least 1 successful referral and sort by count
-				const rankedReferrals = referralsWithCounts.filter(r => r._count.referredUsers > 0).sort((a, b) => b._count.referredUsers - a._count.referredUsers);
-
-				span.setAttribute("ranking.total_participants", rankedReferrals.length);
+				span.setAttribute("ranking.total_participants", ranked.length);
 
 				// Helper function to censor name
 				const censorName = (name: string, isCurrentUser: boolean): string => {
@@ -400,36 +517,31 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 				};
 
 				// Build rankings array
-				const rankings = rankedReferrals.slice(0, limit).map((r, index) => {
-					const isCurrentUser = currentUserId !== null && r.registration?.userId === currentUserId;
-					const userName = r.registration?.user.name || "匿名";
+				const rankings = ranked.slice(0, limit).map(({ userId, name, referralCount }, index) => {
+					const isCurrentUser = userId === currentUserId;
 					return {
 						rank: index + 1,
-						censoredName: censorName(userName, isCurrentUser),
-						referralCount: r._count.referredUsers,
+						censoredName: censorName(name || "匿名", isCurrentUser),
+						referralCount,
 						isCurrentUser
 					};
 				});
 
-				// Find current user's rank if logged in
-				let currentUserRank: number | null = null;
-				let currentUserReferralCount: number | null = null;
-
-				if (currentUserId) {
-					const currentUserIndex = rankedReferrals.findIndex(r => r.registration?.userId === currentUserId);
-					if (currentUserIndex !== -1) {
-						currentUserRank = currentUserIndex + 1;
-						currentUserReferralCount = rankedReferrals[currentUserIndex]._count.referredUsers;
-					}
-				}
+				// Someone without a ticket has no rank, but still gets to see what they have collected
+				const currentUserIndex = ranked.findIndex(({ userId }) => userId === currentUserId);
+				const currentUser = currentUserId && {
+					referralCount: standings.find(({ userId }) => userId === currentUserId)?.referralCount ?? 0,
+					hasTicket: await userHasTicket(currentUserId, eventId)
+				};
 
 				span.setStatus({ code: SpanStatusCode.OK });
 
 				return successResponse({
 					rankings,
-					currentUserRank,
-					currentUserReferralCount,
-					totalParticipants: rankedReferrals.length
+					currentUserRank: currentUserIndex === -1 ? null : currentUserIndex + 1,
+					currentUserReferralCount: currentUser ? currentUser.referralCount : null,
+					currentUserHasTicket: currentUser ? currentUser.hasTicket : null,
+					totalParticipants: ranked.length
 				});
 			} catch (error) {
 				componentLogger.error({ error }, "Get referral ranking error");
