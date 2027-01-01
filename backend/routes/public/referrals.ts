@@ -3,7 +3,8 @@ import { auth } from "#lib/auth";
 import { tracer } from "#lib/tracing";
 import { publicReferralSchemas, referralSchemas } from "#schemas";
 import { logger } from "#utils/logger";
-import { errorResponse, forbiddenResponse, notFoundResponse, serverErrorResponse, successResponse, unauthorizedResponse } from "#utils/response";
+import { getOrCreateReferral, referralOwnerId } from "#utils/referral";
+import { errorResponse, forbiddenResponse, notFoundResponse, successResponse, unauthorizedResponse } from "#utils/response";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { LocalizedTextSchema, RegistrationStatusSchema } from "@sitcontix/types";
 import type { FastifyPluginAsync } from "fastify";
@@ -66,71 +67,17 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 				span.setAttribute("registration.status", registration.status);
 				span.setAttribute("event.id", registration.eventId);
 
-				span.addEvent("referral.fetch_existing");
+				span.addEvent("referral.get_or_create");
 
-				let referral = await prisma.referral.findFirst({
-					where: {
-						registrationId: regId,
-						isActive: true
-					},
-					include: {
-						registration: {
-							include: {
-								event: true
-							}
-						}
-					}
-				});
+				const referral = await getOrCreateReferral(session.user.id, registration.eventId);
 
-				if (!referral) {
-					span.addEvent("referral.generate_code");
-
-					let referralCode: string;
-					let isUnique = false;
-					let attempts = 0;
-					const maxAttempts = 20;
-
-					while (!isUnique && attempts < maxAttempts) {
-						const randomString = Math.random().toString(36).substring(2, 8).toUpperCase();
-						referralCode = randomString;
-
-						const existingReferral = await prisma.referral.findUnique({
-							where: { code: referralCode }
-						});
-
-						if (!existingReferral) {
-							isUnique = true;
-						}
-						attempts++;
-					}
-
-					if (!isUnique) {
-						componentLogger.error({ maxAttempts }, "Failed to generate unique referral code after attempts");
-						span.setStatus({
-							code: SpanStatusCode.ERROR,
-							message: "Failed to generate unique referral code"
-						});
-						const { response, statusCode } = serverErrorResponse("無法生成唯一的推薦碼");
-						return reply.code(statusCode).send(response);
-					}
-
-					span.addEvent("referral.create");
-
-					referral = await prisma.referral.create({
-						data: {
-							code: referralCode!,
-							registrationId: regId,
-							eventId: registration.eventId,
-							isActive: true
-						},
-						include: {
-							registration: {
-								include: {
-									event: true
-								}
-							}
-						}
+				if (!referral.isActive) {
+					span.setStatus({
+						code: SpanStatusCode.ERROR,
+						message: "Referral is inactive"
 					});
+					const { response, statusCode } = notFoundResponse("推薦碼已停用");
+					return reply.code(statusCode).send(response);
 				}
 
 				span.setAttribute("referral.id", referral.id);
@@ -212,7 +159,7 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 					}
 				});
 
-				if (!referral || referral.registration.status !== "confirmed") {
+				if (!referral?.registration || referral.registration.status !== "confirmed") {
 					span.setStatus({
 						code: SpanStatusCode.ERROR,
 						message: "Referral not found"
@@ -333,22 +280,29 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 						isActive: true
 					},
 					include: {
-						registration: { include: { user: { select: { name: true } } } }
+						registration: { select: { userId: true } }
 					}
 				});
 
-				const isValid = !!(referral && referral.registration.status === "confirmed");
+				// Checked through the owner, because the code may still point at a registration they cancelled before getting a new one
+				const ownerId = referral && referralOwnerId(referral);
+				const referrer = ownerId
+					? await prisma.user.findFirst({
+							where: { id: ownerId, registrations: { some: { eventId, status: "confirmed" } } },
+							select: { name: true }
+						})
+					: null;
 
 				if (referral) {
 					span.setAttribute("referral.id", referral.id);
-					span.setAttribute("referral.registration_status", referral.registration.status);
+					span.setAttribute("referral.referrer_has_ticket", referrer !== null);
 				}
 
 				span.setStatus({ code: SpanStatusCode.OK });
 
 				return successResponse({
-					isValid: isValid,
-					referrerName: isValid ? referral.registration.user.name : null
+					isValid: referrer !== null,
+					referrerName: referrer?.name ?? null
 				});
 			} catch (error) {
 				componentLogger.error({ error }, "Validate referral code error");
@@ -447,8 +401,8 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 
 				// Build rankings array
 				const rankings = rankedReferrals.slice(0, limit).map((r, index) => {
-					const isCurrentUser = currentUserId !== null && r.registration.userId === currentUserId;
-					const userName = r.registration.user.name || "匿名";
+					const isCurrentUser = currentUserId !== null && r.registration?.userId === currentUserId;
+					const userName = r.registration?.user.name || "匿名";
 					return {
 						rank: index + 1,
 						censoredName: censorName(userName, isCurrentUser),
@@ -462,7 +416,7 @@ const referralRoutes: FastifyPluginAsync = async fastify => {
 				let currentUserReferralCount: number | null = null;
 
 				if (currentUserId) {
-					const currentUserIndex = rankedReferrals.findIndex(r => r.registration.userId === currentUserId);
+					const currentUserIndex = rankedReferrals.findIndex(r => r.registration?.userId === currentUserId);
 					if (currentUserIndex !== -1) {
 						currentUserRank = currentUserIndex + 1;
 						currentUserReferralCount = rankedReferrals[currentUserIndex]._count.referredUsers;

@@ -560,6 +560,8 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 					const currentStatus = await lockRegistrationStatus(tx, id);
 					if (currentStatus === null) return false;
 
+					// The person keeps their referral code. One created by an older backend only knows them through this registration.
+					await tx.referral.updateMany({ where: { registrationId: id, userId: null }, data: { userId: registration.userId } });
 					await tx.registration.delete({ where: { id } });
 
 					// A cancelled registration already gave its seat back
