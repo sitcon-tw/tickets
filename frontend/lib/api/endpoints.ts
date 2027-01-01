@@ -15,8 +15,10 @@ import {
 	GoogleSheetsSettingsSchema,
 	InvitationCodeSchema,
 	InvitationCodeVerificationSchema,
+	MyReferralSchema,
 	PasskeySchema,
 	PermissionsResponseSchema,
+	PublicEventDetailSchema,
 	PublicEventFormFieldSchema,
 	PublicEventListItemSchema,
 	PublicReferralRankingDataSchema,
@@ -24,6 +26,7 @@ import {
 	PublicTicketDetailSchema,
 	PublicTicketListItemSchema,
 	ReferralLinkSchema,
+	ReferralSourceSchema,
 	ReferralValidationSchema,
 	RegistrationHoldSchema,
 	RegistrationSchema,
@@ -48,7 +51,6 @@ import {
 	type EmailCampaignCreateRequest,
 	type EmailCampaignStatus,
 	type EmailCampaignUpdateRequest,
-	type Event,
 	type EventCreateRequest,
 	type EventFormFieldCreateRequest,
 	type EventFormFieldReorderRequest,
@@ -59,6 +61,8 @@ import {
 	type InvitationCodeSendEmailRequest,
 	type InvitationCodeUpdateRequest,
 	type InvitationCodeVerifyRequest,
+	type PublicEventDetail,
+	type ReferralSourceUpdateRequest,
 	type ReferralValidateRequest,
 	type RegistrationCreateRequest,
 	type RegistrationHoldRequest,
@@ -124,10 +128,10 @@ export const eventsAPI = {
 	getAll: (params?: { isActive?: boolean; upcoming?: boolean }) => apiClient.get("/api/events", params, ApiResponseSchema(z.array(PublicEventListItemSchema))),
 
 	/** Accepts an event id, its slug or the last 6 characters of its id. Hidden events resolve too. */
-	getInfo: (idOrSlug: string) => apiClient.get(`/api/events/${encodeURIComponent(idOrSlug)}/info`, {}, ApiResponseSchema(EventSchema)),
+	getInfo: (idOrSlug: string) => apiClient.get(`/api/events/${encodeURIComponent(idOrSlug)}/info`, {}, ApiResponseSchema(PublicEventDetailSchema)),
 
 	/** Resolves the event a URL segment (slug, id or last 6 characters of the id) points at; null when there is no such event. */
-	findBySlug: async (slug: string): Promise<Event | null> => {
+	findBySlug: async (slug: string): Promise<PublicEventDetail | null> => {
 		try {
 			const response = await eventsAPI.getInfo(slug);
 			return response.success ? response.data : null;
@@ -182,8 +186,18 @@ export const registrationsAPI = {
 	cancel: (id: string) => apiClient.put(`/api/registrations/${id}/cancel`, {}, ApiResponseSchema(z.null()))
 };
 
-// Referrals - Requires Auth
+// Referrals - Requires Auth. The ones per event never redirect: a referral code is an extra and must not get in the way of a registration.
 export const referralsAPI = {
+	/** The signed-in user's own code. Only backends that tell an event's `salePhase` have this and the referral source. */
+	getMine: (eventId: string) => apiClient.get(`/api/events/${eventId}/referral`, {}, ApiResponseSchema(MyReferralSchema), { skipAuthRedirect: true }),
+
+	/** The code of the friend who referred the signed-in user */
+	getSource: (eventId: string) => apiClient.get(`/api/events/${eventId}/referral-source`, {}, ApiResponseSchema(ReferralSourceSchema), { skipAuthRedirect: true }),
+
+	updateSource: (eventId: string, data: ReferralSourceUpdateRequest) =>
+		apiClient.put(`/api/events/${eventId}/referral-source`, data, ApiResponseSchema(ReferralSourceSchema), { skipAuthRedirect: true }),
+
+	/** For backends without `getMine` */
 	getReferralLink: (regId: string) => apiClient.get(`/api/registrations/${regId}/referral-link`, {}, ApiResponseSchema(ReferralLinkSchema)),
 
 	getStats: (regId: string) => apiClient.get(`/api/registrations/referral-stats/${regId}`, {}, ApiResponseSchema(RegistrationStatsSchema)),

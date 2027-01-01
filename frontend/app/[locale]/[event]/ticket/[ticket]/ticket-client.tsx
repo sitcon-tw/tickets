@@ -5,9 +5,14 @@ import { Button } from "@/components/ui/button";
 import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { Link, useRouter } from "@/i18n/navigation";
-import { eventsAPI, invitationCodesAPI, ticketsAPI } from "@/lib/api/endpoints";
+import { authAPI, eventsAPI, invitationCodesAPI, ticketsAPI } from "@/lib/api/endpoints";
+import { saveReferralSource } from "@/lib/api/referral-source";
+import { getLoginHref } from "@/lib/utils/login-url";
+import { rememberReferralLink } from "@/lib/utils/referral-link";
+import { isTicketExpired, isTicketNotYetAvailable, isTicketSoldOut } from "@/lib/utils/sale-phase";
+import { serverNow } from "@/lib/utils/server-clock";
 import { writeStoredTicketSelection } from "@/lib/utils/ticketSelection";
-import { PublicTicketDetailSchema } from "@sitcontix/types";
+import { PublicTicketDetailSchema, type PublicEventDetail } from "@sitcontix/types";
 import { useLocale } from "next-intl";
 import Image from "next/image";
 import { useParams } from "next/navigation";
@@ -52,20 +57,6 @@ function ticketPageReducer(state: TicketPageState, action: TicketPageAction): Ti
 		case "reset":
 			return initialTicketPageState;
 	}
-}
-
-function isTicketExpired(ticket: z.infer<typeof PublicTicketDetailSchema>): boolean {
-	if (!ticket.saleEnd) return false;
-	return ticket.saleEnd < new Date();
-}
-
-function isTicketNotYetAvailable(ticket: z.infer<typeof PublicTicketDetailSchema>): boolean {
-	if (!ticket.saleStart) return false;
-	return ticket.saleStart > new Date();
-}
-
-function isTicketSoldOut(ticket: z.infer<typeof PublicTicketDetailSchema>): boolean {
-	return ticket.available !== undefined && ticket.available <= 0;
 }
 
 /** Fallback link, shown only if the automatic redirect has not happened after a few seconds. */
@@ -172,12 +163,13 @@ export default function SetTicket() {
 		}
 	});
 
-	const fetchEvent = useCallback(async (): Promise<{ ok: true; eventId: string } | { ok: false; kind: FailureKind }> => {
+	const fetchEvent = useCallback(async (): Promise<{ ok: true; event: PublicEventDetail } | { ok: false; kind: FailureKind }> => {
 		const eventSlug = params.event as string;
 		try {
 			const foundEvent = await eventsAPI.findBySlug(eventSlug);
 			if (foundEvent) {
-				return { ok: true, eventId: foundEvent.id };
+				rememberReferralLink(eventSlug);
+				return { ok: true, event: foundEvent };
 			}
 			showAlert(t.eventNotFound, "error");
 			return { ok: false, kind: "event" };
@@ -204,13 +196,14 @@ export default function SetTicket() {
 
 	const handleTicketSelect = useCallback(
 		async (ticket: z.infer<typeof PublicTicketDetailSchema>, eventId: string): Promise<boolean> => {
-			if (isTicketExpired(ticket)) {
+			const now = serverNow();
+			if (isTicketExpired(ticket, now)) {
 				showAlert(t.ticketSaleEnded, "error");
 				dispatch({ type: "failed", message: t.ticketSaleEnded });
 				return false;
 			}
 
-			if (isTicketNotYetAvailable(ticket)) {
+			if (isTicketNotYetAvailable(ticket, now)) {
 				showAlert(t.ticketNotYetAvailable, "warning");
 				dispatch({ type: "failed", message: t.ticketNotYetAvailable, isNotYetAvailable: true });
 				return false;
@@ -222,7 +215,6 @@ export default function SetTicket() {
 				return false;
 			}
 
-			const referralCode = new URLSearchParams(window.location.search).get("ref");
 			const invitationCode = new URLSearchParams(window.location.search).get("inv") || localStorage.getItem("invitationCode");
 
 			// Check if ticket requires invite code
@@ -252,7 +244,6 @@ export default function SetTicket() {
 				writeStoredTicketSelection({
 					ticketId: ticket.id,
 					eventId: eventId,
-					referralCode: referralCode || localStorage.getItem("referralCode") || undefined,
 					invitationCode: invitationCode || undefined
 				});
 				return true;
@@ -268,7 +259,9 @@ export default function SetTicket() {
 	useEffect(() => {
 		// Stay in the loading state until the event, the ticket and any invite-code check are all settled,
 		// so a half-finished load never flashes an error screen.
-		void Promise.all([fetchEvent(), fetchTicket()]).then(async ([eventResult, ticketData]) => {
+		// A failed session check is not treated as signed out; the form checks again.
+		const session = authAPI.getSession().catch(() => "unknown" as const);
+		void Promise.all([fetchEvent(), fetchTicket(), session]).then(async ([eventResult, ticketData, sessionData]) => {
 			if (!eventResult.ok) {
 				dispatch({ type: "failed", kind: eventResult.kind });
 				return;
@@ -277,12 +270,18 @@ export default function SetTicket() {
 				dispatch({ type: "failed", kind: "ticket" });
 				return;
 			}
-			const isValid = await handleTicketSelect(ticketData, eventResult.eventId);
-			if (isValid) {
+			const { event } = eventResult;
+			if (sessionData && event.salePhase) void saveReferralSource(params.event as string, event.id);
+			const isValid = await handleTicketSelect(ticketData, event.id);
+			if (!isValid) return;
+			if (sessionData) {
 				dispatch({ type: "ready" });
+			} else {
+				// Come back to this link instead of the form: on another device the form wouldn't know the ticket, the invitation code or the referral code
+				router.replace(getLoginHref());
 			}
 		});
-	}, [fetchEvent, fetchTicket, handleTicketSelect]);
+	}, [fetchEvent, fetchTicket, handleTicketSelect, params.event, router]);
 
 	// The ticket is validated and stashed in localStorage, so send the visitor straight on to the form.
 	// The link below stays as a fallback if the navigation does not happen.
@@ -320,7 +319,7 @@ export default function SetTicket() {
 					<div className="flex gap-4 mt-4">
 						{isNotYetAvailable && (
 							<Button asChild variant="default">
-								<Link href={`/login/?returnUrl=${encodeURIComponent(window.location.pathname)}`}>{t.goToLogin}</Link>
+								<Link href={getLoginHref()}>{t.goToLogin}</Link>
 							</Button>
 						)}
 						<Button asChild variant="secondary">

@@ -8,6 +8,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { getTranslations } from "@/i18n/helpers";
 import { Link, useRouter } from "@/i18n/navigation";
 import { authAPI } from "@/lib/api/endpoints";
+import { getLoginHref } from "@/lib/utils/login-url";
+import { REFERRAL_STORED_EVENT } from "@/lib/utils/referral-link";
 import { cn } from "@/lib/utils";
 import type { PermissionsResponse, Session } from "@sitcontix/types";
 import crypto from "crypto";
@@ -15,7 +17,7 @@ import { LogOut, Menu, Shield, Ticket, UserRound, X } from "lucide-react";
 import { useLocale } from "next-intl";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 type NavUser = Session["user"] & {
 	role?: PermissionsResponse["role"];
 	/** Whether the user holds at least one admin permission (covers custom roles) */
@@ -50,8 +52,19 @@ function getGravatarUrl(email: string, size = 40): string {
 	return `https://www.gravatar.com/avatar/${hash}?s=${size}&d=identicon`;
 }
 
+function subscribeToReferral(onChange: () => void) {
+	window.addEventListener(REFERRAL_STORED_EVENT, onChange);
+	return () => window.removeEventListener(REFERRAL_STORED_EVENT, onChange);
+}
+
 export default function Nav() {
 	const pathname = usePathname();
+	// A new function every time, so that it is read again after each render: the browser's URL only changes once the new page is rendered
+	const loginHref = useSyncExternalStore(
+		subscribeToReferral,
+		() => getLoginHref(),
+		() => (pathname.includes("/login") ? "/login/" : `/login/?returnUrl=${encodeURIComponent(pathname)}`)
+	);
 	const router = useRouter();
 	const locale = useLocale();
 
@@ -255,10 +268,7 @@ export default function Nav() {
 						) : session.status === "loading" ? (
 							<Spinner size="sm" />
 						) : (
-							<Link
-								href={pathname.includes("/login") ? "/login/" : `/login/?returnUrl=${encodeURIComponent(pathname)}`}
-								className="text-sm dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100 transition-colors"
-							>
+							<Link href={loginHref} className="text-sm dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100 transition-colors">
 								{t.login}
 							</Link>
 						)}
@@ -279,7 +289,7 @@ export default function Nav() {
 						) : (
 							<div className="flex items-center space-x-4">
 								<Link
-									href={pathname.includes("/login") ? "/login/" : `/login/?returnUrl=${encodeURIComponent(pathname)}`}
+									href={loginHref}
 									onClick={() => dispatchNavUi({ type: "setMobileMenuOpen", isMobileMenuOpen: false })}
 									className="text-sm dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100 transition-colors py-2"
 								>
