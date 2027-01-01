@@ -2,8 +2,9 @@
  * @fileoverview Security configuration for the application
  */
 
+import { getClientIP } from "#lib/client-ip";
 import { logger } from "#utils/logger";
-import type { RateLimitPluginOptions, errorResponseBuilderContext } from "@fastify/rate-limit";
+import { normalizeIP, type RateLimitPluginOptions, type errorResponseBuilderContext } from "@fastify/rate-limit";
 import type { FastifyRequest } from "fastify";
 
 const securityLogger = logger.child({ component: "security" });
@@ -16,8 +17,11 @@ export const rateLimitConfig = {
 		max: parseInt(process.env.RATE_LIMIT_MAX ?? "") || 30000,
 		timeWindow: process.env.RATE_LIMIT_WINDOW || "10 minutes",
 		cache: 10000,
+		// Counts an IPv6 /64 as one client, since a single connection usually gets a whole /64. Limits set on a route use this key too.
+		keyGenerator: (req: FastifyRequest): string => normalizeIP(getClientIP(req)),
 		allowList: (req: FastifyRequest): boolean => {
-			return process.env.NODE_ENV !== "production" && (req.ip.startsWith("127.0.") || req.ip === "::1");
+			const ip = getClientIP(req);
+			return process.env.NODE_ENV !== "production" && (ip.startsWith("127.0.") || ip === "::1");
 		},
 		skipOnError: false
 	} satisfies Partial<RateLimitPluginOptions>,

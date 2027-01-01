@@ -262,27 +262,3 @@ export async function validateTurnstileWithRetry(token: string, options: Turnsti
 		span.end();
 	}
 }
-
-/**
- * Get the client's IP address from request headers
- * Checks Cloudflare-specific headers first, then fallbacks
- */
-export function getClientIP(headers: Record<string, string | string[] | undefined>): string {
-	const cfConnectingIP = headers["cf-connecting-ip"];
-	if (cfConnectingIP && typeof cfConnectingIP === "string") {
-		return cfConnectingIP;
-	}
-
-	const xForwardedFor = headers["x-forwarded-for"];
-	if (xForwardedFor) {
-		const forwardedIP = typeof xForwardedFor === "string" ? xForwardedFor : xForwardedFor[0];
-		return forwardedIP.split(",")[0].trim();
-	}
-
-	const xRealIP = headers["x-real-ip"];
-	if (xRealIP && typeof xRealIP === "string") {
-		return xRealIP;
-	}
-
-	return "unknown";
-}
