@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { safeReturnPath } from "../safe-return-path";
 import MagicLinkVerify from "./magic-link-client";
 
 export const metadata: Metadata = {
@@ -19,7 +20,7 @@ function getSafeRedirect(locale: string, returnUrl?: string) {
 		const url = new URL(returnUrl, "http://localhost");
 		if (url.origin !== "http://localhost") return `/${locale}/`;
 		if (url.pathname.includes("/login") || url.pathname.includes("/verify")) return `/${locale}/`;
-		return `${url.pathname}${url.search}${url.hash}`;
+		return safeReturnPath(`${url.pathname}${url.search}${url.hash}`, locale);
 	} catch {
 		return `/${locale}/`;
 	}

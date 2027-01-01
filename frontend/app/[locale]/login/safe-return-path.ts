@@ -8,5 +8,7 @@ export function safeReturnPath(returnUrl: string | null | undefined, locale: str
 		const code = returnUrl.charCodeAt(i);
 		if (code < 0x20 || code === 0x7f) return fallback;
 	}
+	// The browser resolves "." and ".." first, so the path it ends up with must pass as well.
+	if (new URL(returnUrl, "http://localhost").pathname.startsWith("//")) return fallback;
 	return returnUrl;
 }
