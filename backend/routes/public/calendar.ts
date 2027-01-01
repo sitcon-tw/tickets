@@ -77,7 +77,8 @@ const generateEventCalendar = async (eventSlug: string): Promise<string> => {
 		// Create iCalendar
 		const calendar: ICalCalendar = ical({
 			name: eventName,
-			description: eventDescription,
+			// One line: ical-generator doesn't escape line breaks here, only in the event below
+			description: eventDescription.replace(/\s+/g, " ").trim(),
 			timezone: "Asia/Taipei",
 			prodId: {
 				company: "SITCON",

@@ -46,13 +46,22 @@ function createEvent(data: Partial<Prisma.EventCreateInput>) {
 	});
 }
 
-/** The description and location of the event in its calendar file */
-async function calendarEntry(data: Partial<Prisma.EventCreateInput>) {
+/** The lines of the event's calendar file, with folded lines joined */
+async function calendarLines(data: Partial<Prisma.EventCreateInput>): Promise<string[]> {
 	const event = await createEvent(data);
 	const response = await app.inject({ method: "GET", url: `/events/${event.slug}/calendar.ics` });
 	assert.equal(response.statusCode, 200, response.body);
-	const entry = response.body.replaceAll("\r\n ", "").split("BEGIN:VEVENT")[1];
-	const property = (name: string) => entry.match(new RegExp(`^${name}:(.*)$`, "m"))?.[1].trim() ?? "";
+	return response.body
+		.trimEnd()
+		.replaceAll("\r\n ", "")
+		.split(/\r\n|\r|\n/);
+}
+
+/** The description and location of the event in its calendar file */
+async function calendarEntry(data: Partial<Prisma.EventCreateInput>) {
+	const lines = await calendarLines(data);
+	const entry = lines.slice(lines.indexOf("BEGIN:VEVENT"));
+	const property = (name: string) => entry.find(line => line.startsWith(`${name}:`))?.slice(name.length + 1) ?? "";
 	return { description: property("DESCRIPTION"), location: property("LOCATION") };
 }
 
@@ -91,6 +100,21 @@ void test("the calendar treats a blank translation as missing", async () => {
 void test("the calendar has no description or location when the event has none", async () => {
 	const blank = { en: "", "zh-Hant": " " };
 	assert.deepEqual(await calendarEntry({ plainDescription: blank, description: blank, locationText: blank }), { description: "", location: "" });
+});
+
+void test("the calendar stays well formed when the description has several lines", async () => {
+	const text = "# 示範活動\n\n- 時間：三月, 星期三; 上午\r\n- 地點: 示範會議中心";
+	const empty = { en: "", "zh-Hant": "" };
+	for (const data of [{ plainDescription: empty, description: { "zh-Hant": text } }, { description: { "zh-Hant": text } }, { plainDescription: { "zh-Hant": text } }]) {
+		const lines = await calendarLines(data);
+		assert.deepEqual(
+			lines.filter(line => !/^[A-Z][A-Z\d-]*[:;]/.test(line)),
+			[],
+			"every line starts with a property name"
+		);
+		assert.ok(lines.includes("X-WR-CALDESC:# 示範活動 - 時間：三月, 星期三; 上午 - 地點: 示範會議中心"));
+		assert.ok(lines.includes("DESCRIPTION:# 示範活動\\n\\n- 時間：三月\\, 星期三\\; 上午\\n- 地點: 示範會議中心"));
+	}
 });
 
 void test("the confirmation email gives the map link a text when the event has no location name", async () => {
