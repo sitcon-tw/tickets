@@ -3,10 +3,14 @@
 import { Button } from "@/components/ui/button";
 import { getTranslations } from "@/i18n/helpers";
 import { Link, useRouter } from "@/i18n/navigation";
-import type { PublicReferralRankingData } from "@sitcontix/types";
-import { ArrowLeft, Crown, Trophy, Users } from "lucide-react";
+import { rememberReferralLink } from "@/lib/utils/referral-link";
+import { isSaleOver } from "@/lib/utils/sale-phase";
+import { serverNow } from "@/lib/utils/server-clock";
+import type { PublicEventDetail, PublicReferralRankingData } from "@sitcontix/types";
+import { ArrowLeft, Crown, TriangleAlert, Trophy, Users } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useParams } from "next/navigation";
+import { useEffect } from "react";
 
 const PODIUM_STYLES = [
 	{ ring: "border-yellow-500", icon: "text-yellow-500", badge: "bg-yellow-500 text-black", pad: "md:pt-8 md:pb-8" },
@@ -15,10 +19,11 @@ const PODIUM_STYLES = [
 ];
 
 type ReferralRankingProps = {
+	event: PublicEventDetail;
 	initialRankingData: PublicReferralRankingData | null;
 };
 
-export default function ReferralRanking({ initialRankingData }: ReferralRankingProps) {
+export default function ReferralRanking({ event, initialRankingData }: ReferralRankingProps) {
 	const locale = useLocale();
 	const router = useRouter();
 	const params = useParams();
@@ -26,6 +31,9 @@ export default function ReferralRanking({ initialRankingData }: ReferralRankingP
 
 	const rankingData = initialRankingData;
 	const error = !rankingData;
+
+	// The ranking is public, so signing in from here brings the referral code along to this page
+	useEffect(() => rememberReferralLink(eventSlug), [eventSlug]);
 
 	const t = getTranslations(locale, {
 		title: {
@@ -63,6 +71,14 @@ export default function ReferralRanking({ initialRankingData }: ReferralRankingP
 		noRankings: {
 			"zh-Hant": "目前尚無排行資料",
 			en: "No rankings yet"
+		},
+		noTicket: {
+			"zh-Hant": "你還沒有取得門票，所以還沒有列入排行榜。完成索票後，上面累積的推薦數會一併計入。",
+			en: "You don't have a ticket yet, so you aren't on the leaderboard. Once you have claimed one, the referrals above will count."
+		},
+		noTicketSaleOver: {
+			"zh-Hant": "你沒有取得門票，所以不會列入排行榜。",
+			en: "You don't have a ticket, so you aren't on the leaderboard."
 		},
 		totalParticipants: {
 			"zh-Hant": "總參與人數",
@@ -117,7 +133,7 @@ export default function ReferralRanking({ initialRankingData }: ReferralRankingP
 			{/* Personal summary ticket */}
 			<div className="ticket ticket-static mb-10 w-full">
 				<div className="ticket-body">
-					<div className="ticket-main grid grid-cols-2 gap-6 p-6!">
+					<div className="ticket-main grid gap-x-6 gap-y-3 p-6! min-[360px]:grid-cols-2">
 						<div>
 							<div className="mb-1 text-sm text-gray-500 dark:text-gray-400">{t.yourReferrals}</div>
 							<div className="text-4xl font-bold text-green-600 tabular-nums dark:text-green-400">{rankingData.currentUserReferralCount ?? 0}</div>
@@ -138,6 +154,13 @@ export default function ReferralRanking({ initialRankingData }: ReferralRankingP
 					</div>
 				</div>
 			</div>
+
+			{rankingData.currentUserHasTicket === false && (
+				<p className="-mt-6 mb-10 flex gap-2 text-amber-800 dark:text-amber-300">
+					<TriangleAlert size={18} className="mt-1 shrink-0" />
+					{isSaleOver(event, serverNow()) ? t.noTicketSaleOver : t.noTicket}
+				</p>
+			)}
 
 			{rankings.length === 0 ? (
 				<div className="rounded-lg border-2 border-dashed border-gray-300 px-6 py-12 text-center text-gray-500 dark:border-gray-600 dark:text-gray-400">
