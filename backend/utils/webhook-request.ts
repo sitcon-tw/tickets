@@ -84,9 +84,10 @@ function readTruncatedBody(response: IncomingMessage, signal: AbortSignal): Prom
 
 /**
  * POST a JSON body to a webhook endpoint
+ * @param timeoutMs limit for the whole request, connecting and reading the response included
  * @throws {WebhookRequestError} when the endpoint is not allowed or did not answer in time; any other error means the connection failed
  */
-export async function postToEndpoint(endpoint: string, body: string, headers: Record<string, string>): Promise<WebhookResponse> {
+export async function postToEndpoint(endpoint: string, body: string, headers: Record<string, string>, timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<WebhookResponse> {
 	const url = new URL(endpoint);
 	if (url.protocol !== "https:") throw new WebhookRequestError("Webhook URL must use HTTPS");
 	if (url.username || url.password) throw new WebhookRequestError("Webhook 網址不可包含帳號或密碼，請改用認證標頭");
@@ -110,7 +111,7 @@ export async function postToEndpoint(endpoint: string, body: string, headers: Re
 		lookup: lookupPublicAddress
 	});
 	const timeout = new AbortController();
-	const timeoutId = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
+	const timeoutId = setTimeout(() => timeout.abort(), timeoutMs);
 	const connectTimeoutId = setTimeout(() => request.destroy(new Error("Connection timed out")), CONNECT_TIMEOUT_MS);
 
 	try {
