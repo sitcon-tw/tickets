@@ -207,6 +207,11 @@ export default function WebhooksPage() {
 		const eventId = currentEventId;
 		// Function replacer: a "$" in the URL must not be read as a replacement pattern
 		if (!(await confirm({ title: t.resend, description: t.resendConfirm.replace("{url}", () => webhook.url), confirmLabel: t.resendConfirmLabel }))) return;
+		// Going back in the browser leaves the page but keeps the dialog open
+		if (!isPageOpenRef.current) {
+			showAlert(t.resendNotStarted, "warning");
+			return;
+		}
 
 		let sent = 0;
 		let failed = 0;

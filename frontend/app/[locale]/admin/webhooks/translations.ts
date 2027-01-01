@@ -162,8 +162,12 @@ export const webhookTranslations = {
 		en: "Resend stopped because the endpoint is not responding correctly. Sent {sent} of {total}."
 	},
 	resendLeftPage: {
-		"zh-Hant": "已離開 Webhook 設定頁面，重新傳送已停止。已傳送 {sent} 筆，共 {total} 筆。",
-		en: "Resend stopped because you left the webhook settings page. Sent {sent} of {total}."
+		"zh-Hant": "先前的重新傳送已在離開頁面時停止：已傳送 {sent} 筆，{failed} 筆失敗，共 {total} 筆。",
+		en: "The earlier resend stopped when you left the page: {sent} sent, {failed} failed, {total} in total."
+	},
+	resendNotStarted: {
+		"zh-Hant": "已離開 Webhook 設定頁面，沒有開始重新傳送。",
+		en: "You left the webhook settings page, so the resend was not started."
 	},
 	resendFailed: { "zh-Hant": "重新傳送中斷，已傳送 {sent} 筆", en: "Resend was interrupted after {sent} registrations" },
 	resendDisabledHint: {
