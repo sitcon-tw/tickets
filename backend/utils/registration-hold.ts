@@ -1,5 +1,5 @@
 import prisma from "#config/database";
-import type { Prisma } from "#prisma/generated/prisma/client";
+import type { Prisma, Registration } from "#prisma/generated/prisma/client";
 import { logger } from "#utils/logger";
 
 const componentLogger = logger.child({ component: "registration-hold" });
@@ -12,6 +12,23 @@ const componentLogger = logger.child({ component: "registration-hold" });
 export const REGISTRATION_HOLD_MS = 15 * 60 * 1000;
 
 const SWEEP_INTERVAL_MS = 60 * 1000;
+
+/** What a registration's seat is counted in: its ticket and, if one was used, its invitation code */
+type Seat = Pick<Registration, "ticketId" | "invitationCodeId">;
+
+/**
+ * Add `change` to every counter that tracks how many registrations hold a seat: the ticket's `soldCount` and, when the
+ * registration used an invitation code, the code's `usedCount`. Call it after writing the registration in the same
+ * transaction: every caller then locks the registration, the ticket and the code in that order, so they can't deadlock.
+ */
+export async function changeSeatCounts(tx: Prisma.TransactionClient, { ticketId, invitationCodeId }: Seat, change: number): Promise<void> {
+	if (change === 0) return;
+
+	await tx.ticket.update({ where: { id: ticketId }, data: { soldCount: { increment: change } } });
+	if (invitationCodeId) {
+		await tx.invitationCode.update({ where: { id: invitationCodeId }, data: { usedCount: { increment: change } } });
+	}
+}
 
 /**
  * Cancel a pending hold and give its seat (ticket stock, invitation code usage,
@@ -31,10 +48,7 @@ export async function releaseHold(id: string, { onlyExpired }: { onlyExpired: bo
 			select: { ticketId: true, invitationCodeId: true }
 		});
 
-		await tx.ticket.update({ where: { id: registration.ticketId }, data: { soldCount: { decrement: 1 } } });
-		if (registration.invitationCodeId) {
-			await tx.invitationCode.update({ where: { id: registration.invitationCodeId }, data: { usedCount: { decrement: 1 } } });
-		}
+		await changeSeatCounts(tx, registration, -1);
 		await tx.referralUsage.deleteMany({ where: { registrationId: id } });
 		return true;
 	});
@@ -59,17 +73,17 @@ export async function releaseExpiredHolds(): Promise<number> {
 	return released;
 }
 
-/** Whether a registration with this status takes up a seat, i.e. is counted in its ticket's `soldCount` */
+/** Whether a registration with this status takes up a seat, i.e. is included in the counters of `changeSeatCounts` */
 export const holdsSeat = (status: string): boolean => status !== "cancelled";
 
 /**
- * Lock a registration until the transaction ends and return its current status, or null when it no longer exists.
- * Decide `soldCount` changes from this status, not from an earlier read: a concurrent cancellation or hold
- * expiry would otherwise give the same seat back twice.
+ * Lock a registration until the transaction ends and return its current status and seat, or null when it no longer
+ * exists. Call `changeSeatCounts` based on this, not on an earlier read: a concurrent cancellation or hold expiry
+ * would otherwise give the same seat back twice.
  */
-export async function lockRegistrationStatus(tx: Prisma.TransactionClient, id: string): Promise<string | null> {
-	const rows = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "registration" WHERE id = ${id} FOR UPDATE`;
-	return rows[0]?.status ?? null;
+export async function lockRegistrationSeat(tx: Prisma.TransactionClient, id: string): Promise<(Seat & { status: string }) | null> {
+	const rows = await tx.$queryRaw<(Seat & { status: string })[]>`SELECT status, "ticketId", "invitationCodeId" FROM "registration" WHERE id = ${id} FOR UPDATE`;
+	return rows[0] ?? null;
 }
 
 export function startHoldSweeper(): NodeJS.Timeout {

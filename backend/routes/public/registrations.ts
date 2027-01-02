@@ -7,7 +7,7 @@ import { sendCancellationEmail, sendRegistrationConfirmation } from "#utils/emai
 import { parseJsonObject, safeJsonStringify } from "#utils/json";
 import { conflictResponse, notFoundResponse, serverErrorResponse, successResponse, unauthorizedResponse, validationErrorResponse } from "#utils/response";
 import { isPrismaErrorCode, isUniqueConstraintError } from "#utils/prisma-errors";
-import { PurchaseError, REGISTRATION_HOLD_MS, releaseExpiredHolds, releaseHold, resolveTicketPurchase } from "#utils/registration-hold";
+import { changeSeatCounts, PurchaseError, REGISTRATION_HOLD_MS, releaseExpiredHolds, releaseHold, resolveTicketPurchase } from "#utils/registration-hold";
 import { sanitizeObject } from "#utils/sanitize";
 import { resolveRegistrationAnswers } from "#utils/validation";
 import { buildRegistrationCancelledNotification, buildRegistrationConfirmedNotification, dispatchWebhook } from "#utils/webhook";
@@ -269,17 +269,7 @@ const publicRegistrationsRoutes: FastifyPluginAsync = async fastify => {
 									include: registrationInclude
 								});
 
-								await tx.ticket.update({
-									where: { id: ticketId },
-									data: { soldCount: { increment: 1 } }
-								});
-
-								if (invitationCodeId) {
-									await tx.invitationCode.update({
-										where: { id: invitationCodeId },
-										data: { usedCount: { increment: 1 } }
-									});
-								}
+								await changeSeatCounts(tx, registration, 1);
 
 								if (referralCodeId) {
 									await tx.referralUsage.create({
@@ -487,10 +477,7 @@ const publicRegistrationsRoutes: FastifyPluginAsync = async fastify => {
 							}
 						});
 
-						await tx.ticket.update({ where: { id: ticketId }, data: { soldCount: { increment: 1 } } });
-						if (invitationCodeId) {
-							await tx.invitationCode.update({ where: { id: invitationCodeId }, data: { usedCount: { increment: 1 } } });
-						}
+						await changeSeatCounts(tx, created, 1);
 
 						return created;
 					},
@@ -985,7 +972,7 @@ const publicRegistrationsRoutes: FastifyPluginAsync = async fastify => {
 					async tx => {
 						const currentReg = await tx.registration.findUnique({
 							where: { id },
-							select: { status: true, invitationCodeId: true }
+							select: { status: true, ticketId: true, invitationCodeId: true }
 						});
 
 						if (!currentReg || (currentReg.status !== "confirmed" && currentReg.status !== "pending")) {
@@ -1001,17 +988,7 @@ const publicRegistrationsRoutes: FastifyPluginAsync = async fastify => {
 							}
 						});
 
-						await tx.ticket.update({
-							where: { id: registration.ticketId },
-							data: { soldCount: { decrement: 1 } }
-						});
-
-						if (currentReg.invitationCodeId) {
-							await tx.invitationCode.update({
-								where: { id: currentReg.invitationCodeId },
-								data: { usedCount: { decrement: 1 } }
-							});
-						}
+						await changeSeatCounts(tx, currentReg, -1);
 
 						await tx.referralUsage.deleteMany({
 							where: {

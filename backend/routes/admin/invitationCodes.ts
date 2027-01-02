@@ -451,11 +451,10 @@ const adminInvitationCodesRoutes: FastifyPluginAsync = async (fastify, _options)
 				if (isActive !== undefined) where.isActive = isActive;
 
 				if (request.userEventPermissions) {
-					const ticketWhere: Prisma.TicketWhereInput = { eventId: { in: request.userEventPermissions } };
-					if (eventId) ticketWhere.eventId = eventId;
-
+					// Asking for one event narrows the events the user may see, it never adds one
+					const eventIds = request.userEventPermissions.filter(id => !eventId || id === eventId);
 					const accessibleTickets = await prisma.ticket.findMany({
-						where: ticketWhere,
+						where: { eventId: { in: eventIds } },
 						select: { id: true }
 					});
 					const accessibleTicketIds = accessibleTickets.map(t => t.id);
@@ -500,6 +499,8 @@ const adminInvitationCodesRoutes: FastifyPluginAsync = async (fastify, _options)
 
 				const invitationCodes = rawInvitationCodes.map(code => ({
 					...code,
+					// Codes counted wrongly before can be below zero, which would fail the whole list
+					usedCount: Math.max(0, code.usedCount),
 					createdAt: code.createdAt,
 					updatedAt: code.updatedAt,
 					validFrom: code.validFrom ?? null,
