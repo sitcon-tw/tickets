@@ -270,6 +270,20 @@ void test("the login link leaves out a code that the address bar still shows but
 	assert.equal(returnUrl(), `/zh-Hant/${EVENT}?ref=ALICE1`);
 });
 
+void test("the login link leaves out a code that could not be saved for the person who was signed in", async () => {
+	const returnUrl = () => new URL(getLoginHref(), "http://localhost").searchParams.get("returnUrl");
+
+	await open("?ref=ALICE1");
+	signIn("erin");
+	visit(`/zh-Hant/${EVENT}?ref=ALICE1`, "reload");
+	assert.equal(returnUrl(), `/zh-Hant/${EVENT}`);
+	signIn("erin");
+	assert.equal(pendingCode(), "ALICE1", "it is still there when the same person signs in again");
+
+	await open("?ref=DAVE02");
+	assert.equal(returnUrl(), `/zh-Hant/${EVENT}?ref=DAVE02`, "nobody has signed in since this one was opened");
+});
+
 void test("the referral link leads to the event page in the visitor's language", () => {
 	assert.equal(buildReferralUrl("https://tickets.example", "en", "sitcon-demo", "ALICE1"), "https://tickets.example/en/sitcon-demo?ref=ALICE1");
 });

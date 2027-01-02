@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { authAPI, referralsAPI } from "../lib/api/endpoints";
-import { getReferrer, saveReferralSource } from "../lib/api/referral-source";
-import { getPendingReferralCode, readStoredReferral, rememberReferralLink, resolveFormReferralCode, storeTypedReferralCode } from "../lib/utils/referral-link";
+import { getReferrer, loadFormReferralCode, saveReferralSource } from "../lib/api/referral-source";
+import { claimStoredReferral, getPendingReferralCode, readStoredReferral, rememberReferralLink, resolveFormReferralCode, storeTypedReferralCode } from "../lib/utils/referral-link";
 import { openBrowser, visit } from "./browser";
+import { sessionOf } from "./session";
 
 const EVENT_ID = "event-id";
 const OWN_CODE = "MYOWN234";
@@ -16,6 +17,8 @@ let eventCount = 0;
 /** The code saved on the account, and the requests that were sent */
 let saved: string | null = null;
 let requests: string[] = [];
+/** Whose session cookie the browser has */
+let signedIn = "erin";
 /** Status to answer a request with instead, e.g. { "PUT referral-source": 503 } */
 let failures: Record<string, number> = {};
 
@@ -25,6 +28,7 @@ const error = (status: number, message: string) => json(status, { success: false
 
 async function backend(input: string, init: RequestInit = {}): Promise<Response> {
 	const request = `${init.method} ${input.split("/").pop()}`;
+	if (request === "GET get-session") return json(200, sessionOf(signedIn));
 	requests.push(request);
 	if (failures[request]) return error(failures[request], "failed");
 
@@ -49,6 +53,7 @@ beforeEach(() => {
 	openBrowser();
 	eventSlug = `event-${++eventCount}`;
 	saved = null;
+	signedIn = "erin";
 	requests = [];
 	failures = {};
 	mock.timers.enable({ apis: ["Date"], now: 1000 });
@@ -69,8 +74,20 @@ function open(code?: string): void {
 
 const pendingCode = () => getPendingReferralCode(eventSlug);
 const formCode = () => resolveFormReferralCode(readStoredReferral(eventSlug), saved, Date.now());
-const save = () => saveReferralSource(eventSlug, EVENT_ID);
-const referrer = (isSignedIn: boolean, hasReferralAPI = true) => getReferrer(eventSlug, EVENT_ID, { isSignedIn, hasReferralAPI });
+/** Every page does this as soon as it knows who is signed in */
+const claim = () => claimStoredReferral(eventSlug, signedIn);
+function save(): Promise<void> {
+	claim();
+	return saveReferralSource(eventSlug, EVENT_ID);
+}
+function referrer(isSignedIn: boolean, hasReferralAPI = true) {
+	if (isSignedIn) claim();
+	return getReferrer(eventSlug, EVENT_ID, { isSignedIn, hasReferralAPI });
+}
+function loadForm(): Promise<string | undefined> {
+	claim();
+	return loadFormReferralCode(eventSlug, EVENT_ID);
+}
 
 void test("a link is saved on the account once", async () => {
 	open("ALICE1");
@@ -110,6 +127,67 @@ void test("after any other failure the code is kept for the next time", async ()
 	failures = {};
 	await save();
 	assert.equal(saved, "ALICE1");
+});
+
+void test("a code is not saved for someone else who signs in before it is sent", async () => {
+	open("ALICE1");
+	claim();
+	signedIn = "carol";
+	await saveReferralSource(eventSlug, EVENT_ID);
+	assert.deepEqual(requests, []);
+	assert.equal(pendingCode(), "ALICE1", "it is still there for the first person");
+
+	claim();
+	await saveReferralSource(eventSlug, EVENT_ID);
+	assert.equal(saved, null);
+	assert.equal(pendingCode(), null);
+});
+
+void test("a save that failed is not sent again by itself, as someone else may be signed in by then", async () => {
+	open("ALICE1");
+	failures = { "PUT referral-source": 503 };
+	await save();
+	assert.deepEqual(requests, ["PUT referral-source"]);
+	assert.equal(pendingCode(), "ALICE1");
+});
+
+void test("the form gets the code on the account, also when reading it fails once", async () => {
+	saved = "ALICE1";
+	assert.equal(await loadForm(), "ALICE1");
+	saved = null;
+	assert.equal(await loadForm(), "");
+
+	saved = "ALICE1";
+	failures = { "GET referral-source": 500 };
+	const loading = loadForm();
+	while (requests.length < 3) await new Promise(resolve => setImmediate(resolve));
+	failures = {};
+	assert.equal(await loading, "ALICE1");
+});
+
+void test("when the account can't be read, the form uses what this browser knows, or else can tell that the code is missing", async () => {
+	open("ALICE1");
+	await save();
+	failures = { "GET referral-source": 404 };
+	assert.equal(await loadForm(), "ALICE1", "saved on the account from this browser");
+
+	signedIn = "carol";
+	assert.equal(await loadForm(), undefined, "but not by this person");
+
+	mock.timers.tick(1000);
+	storeTypedReferralCode(eventSlug, "DAVE02");
+	assert.equal(await loadForm(), "DAVE02");
+	storeTypedReferralCode(eventSlug, "");
+	assert.equal(await loadForm(), "", "the code was removed in the form");
+});
+
+void test("the code that this browser remembers is the one the account kept", async () => {
+	localStorage.setItem("referralCode", "ALICE1");
+	saved = "DAVE02";
+	open();
+	await save();
+	failures = { "GET referral-source": 404 };
+	assert.equal(await loadForm(), "DAVE02");
 });
 
 void test("a code from before links were dated doesn't replace the one on the account", async () => {

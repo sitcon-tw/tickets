@@ -4,13 +4,12 @@ import ReferralCard from "@/components/referral/ReferralCard";
 import { Button } from "@/components/ui/button";
 import { getTranslations } from "@/i18n/helpers";
 import { useRouter } from "@/i18n/navigation";
-import { authAPI, registrationsAPI, smsVerificationAPI } from "@/lib/api/endpoints";
 import { getReferrer, type Referrer } from "@/lib/api/referral-source";
+import { loadVisitor, type Hold, type Visitor } from "@/lib/api/visitor";
 import { useMyReferral } from "@/lib/hooks/useMyReferral";
 import { useServerTime } from "@/lib/hooks/useServerTime";
 import { WelcomeProps } from "@/lib/types/components";
 import { getLoginHref } from "@/lib/utils/login-url";
-import { claimStoredReferral } from "@/lib/utils/referral-link";
 import { currentSalePhase, getEventStage, hasAvailableTicket, isSaleOver, isTicketExpired, nextSaleStart } from "@/lib/utils/sale-phase";
 import { readStoredTicketSelection, writeStoredTicketSelection } from "@/lib/utils/ticketSelection";
 import { formatTaiwanDateTime } from "@/lib/utils/timezone";
@@ -70,6 +69,14 @@ const welcomeTranslations = {
 	loading: {
 		"zh-Hant": "載入中...",
 		en: "Loading..."
+	},
+	loadFailed: {
+		"zh-Hant": "載入失敗",
+		en: "Load failed"
+	},
+	reload: {
+		"zh-Hant": "重新載入",
+		en: "Try again"
 	},
 	welcomeBack: {
 		"zh-Hant": "歡迎回來！",
@@ -181,35 +188,6 @@ const welcomeTranslations = {
 	}
 };
 
-/** A seat that is kept for the visitor while they fill out the registration form */
-type Hold = { ticketId: string; expiresAt: Date; saleEnd?: Date | null };
-type Member = { status: "member"; userId: string; hasTicket: boolean; hold: Hold | null; phoneVerified: boolean };
-type Visitor = { status: "loading" } | { status: "anonymous" } | Member;
-
-async function loadVisitor(eventId: string): Promise<Visitor> {
-	const member: Member = { status: "member", userId: "", hasTicket: false, hold: null, phoneVerified: false };
-	try {
-		const session = await authAPI.getSession();
-		if (!session) return { status: "anonymous" };
-		member.userId = session.user.id;
-	} catch (error) {
-		console.error("Failed to load the session", error);
-		return { status: "anonymous" };
-	}
-
-	try {
-		const registrations = (await registrationsAPI.getAll()).data.filter(registration => registration.event?.id === eventId);
-		if (registrations.some(registration => registration.status === "confirmed")) return { ...member, hasTicket: true };
-		for (const { status, ticketId, ticket, holdExpiresAt } of registrations) {
-			if (status === "pending" && holdExpiresAt) member.hold = { ticketId, expiresAt: holdExpiresAt, saleEnd: ticket.saleEnd };
-		}
-		member.phoneVerified = (await smsVerificationAPI.getStatus()).data.phoneVerified;
-	} catch (error) {
-		console.error("Failed to load registrations", error);
-	}
-	return member;
-}
-
 /** Not a link to #tickets: Next.js ignores the history entry that adds, so going back from the form would stay on the form */
 function showTickets() {
 	const tickets = document.getElementById("tickets");
@@ -223,14 +201,15 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 	const router = useRouter();
 	const t = getTranslations(locale, welcomeTranslations);
 
-	const [visitor, setVisitor] = useState<Visitor>({ status: "loading" });
+	const [visitor, setVisitor] = useState<Visitor | { status: "loading" }>({ status: "loading" });
+	const [attempt, setAttempt] = useState(0);
 	const [referrer, setReferrer] = useState<Referrer | null>(null);
 	const [isLeaving, setIsLeaving] = useState(false);
 	const [isReferralOpen, setIsReferralOpen] = useState(false);
 
 	const eventId = event.id;
 	const hasReferralAPI = event.salePhase !== undefined;
-	const hasTicket = visitor.status === "member" && visitor.hasTicket;
+	const hasTicket = visitor.status === "member" ? visitor.hasTicket : false;
 	const stage = getEventStage(event, hasTicket, now);
 	const phase = currentSalePhase(event, now);
 	const hold = visitor.status === "member" ? visitor.hold : null;
@@ -248,9 +227,8 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 		let cancelled = false;
 
 		async function load() {
-			const loaded = await loadVisitor(eventId);
+			const loaded = await loadVisitor(eventSlug, eventId);
 			if (cancelled) return;
-			if (loaded.status === "member") claimStoredReferral(eventSlug, loaded.userId);
 			setVisitor(loaded);
 			const loadedReferrer = await getReferrer(eventSlug, eventId, { isSignedIn: loaded.status === "member", hasReferralAPI });
 			if (!cancelled) setReferrer(loadedReferrer);
@@ -261,7 +239,7 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 		return () => {
 			cancelled = true;
 		};
-	}, [eventId, eventSlug, hasReferralAPI]);
+	}, [eventId, eventSlug, hasReferralAPI, attempt]);
 
 	if (visitor.status === "loading") {
 		return (
@@ -288,6 +266,10 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 	switch (stage) {
 		case "registered":
 			title = t.registeredWelcome;
+			break;
+		case "unknown":
+			title = t.welcomeBack;
+			lines = [t.loadFailed];
 			break;
 		case "legacy":
 			title = isMember ? t.loggedInWelcome : t.loginToRegister;
@@ -341,7 +323,7 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 
 	return (
 		<section className="pb-4 text-center">
-			{referrer && !hasTicket && (
+			{referrer && hasTicket === false && (
 				<div className="mb-6 text-balance">
 					<p className="text-2xl text-gray-900 dark:text-gray-100">
 						<span className="break-words">{referrer.name || t.friend}</span> {t.referralWelcome}
@@ -366,6 +348,18 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 					}}
 				>
 					{t.viewRegDetail}
+				</Button>
+			)}
+
+			{stage === "unknown" && (
+				<Button
+					className="mt-4"
+					onClick={() => {
+						setVisitor({ status: "loading" });
+						setAttempt(count => count + 1);
+					}}
+				>
+					{t.reload}
 				</Button>
 			)}
 
@@ -400,7 +394,7 @@ export default function Welcome({ event, eventSlug, tickets, now, isUpToDate }: 
 				</details>
 			)}
 
-			{isMember && !hasTicket && !visitor.phoneVerified && !saleOver && (
+			{isMember && hasTicket === false && !visitor.phoneVerified && !saleOver && (
 				<div className="mt-6 text-yellow-800 dark:text-yellow-500">
 					<p>{t.haveNotVerifySMS1}</p>
 					<p>{t.haveNotVerifySMS2}</p>

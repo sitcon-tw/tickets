@@ -1,15 +1,15 @@
-import { getPendingReferralCode, isReferralLinkHandled } from "./referral-link";
+import { getUnclaimedReferralCode, isReferralLinkHandled } from "./referral-link";
 
 /**
  * Where to come back to after signing in: the current page, along with the referral code the visitor came with.
  * The login link arrives by email and may be opened on another device, which doesn't have this browser's storage.
  */
-function getReturnUrl({ pathname, search }: Location): string {
+export function getReturnUrl({ pathname, search }: Pick<Location, "pathname" | "search">): string {
 	const params = new URLSearchParams(search);
 	const eventSlug = pathname.split("/")[2] ?? "";
-	const code = getPendingReferralCode(eventSlug);
+	const code = getUnclaimedReferralCode(eventSlug);
 	if (code) params.set("ref", code);
-	// Nothing left to save: the link was for whoever was signed in before, or its code can't be used
+	// Nothing for the next person: the link was for whoever was signed in before, or its code can't be used
 	else if (isReferralLinkHandled(eventSlug, params.get("ref"))) params.delete("ref");
 	const query = params.toString();
 	return query ? `${pathname}?${query}` : pathname;

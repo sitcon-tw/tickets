@@ -16,6 +16,8 @@ const StoredReferralSchema = z.object({
 	/** What the visitor entered in the form; "" = they removed the code on purpose */
 	typed: z.string().optional().catch(undefined),
 	typedAt: z.number().optional().catch(undefined),
+	/** The code that was saved on the account from this browser, for when the account can't be read */
+	accountCode: z.string().optional().catch(undefined),
 	/** Who was signed in when this was last used, and when that was */
 	userId: z.string().optional().catch(undefined),
 	usedAt: z.number().optional().catch(undefined)
@@ -115,11 +117,24 @@ export function rememberReferralLink(eventSlug: string): void {
 /** The code of the last link that is not saved on the account yet */
 export const getPendingReferralCode = (eventSlug: string): string | null => readStoredReferral(eventSlug).links?.[0]?.code || null;
 
-/** The code is saved on the account: don't send it again, nor the links before it. Leaves a newer one alone. */
-export function settleReferralCode(eventSlug: string, code: string): void {
+/**
+ * The code of the last link, unless someone was signed in when it was opened or after that. It is theirs then, and the
+ * next one to sign in may be someone else. When it is the same person, the code is still in this browser.
+ */
+export function getUnclaimedReferralCode(eventSlug: string): string | null {
+	const { links, userId, usedAt = 0 } = readStoredReferral(eventSlug);
+	const link = links?.[0];
+	return link?.code && (userId === undefined || link.openedAt > usedAt) ? link.code : null;
+}
+
+/**
+ * The link is dealt with: don't send its code again, nor the links before it. Leaves a newer one alone.
+ * `accountCode` is what the account has now, which is another code when that one was kept.
+ */
+export function settleReferralCode(eventSlug: string, code: string, accountCode = code): void {
 	const { links = [] } = readStoredReferral(eventSlug);
 	const index = links.findIndex(link => link.code === code);
-	if (index !== -1) updateStoredReferral(eventSlug, { links: [...links.slice(0, index), { ...links[index], code: "" }] });
+	if (index !== -1) updateStoredReferral(eventSlug, { links: [...links.slice(0, index), { ...links[index], code: "" }], accountCode });
 }
 
 /**
@@ -142,7 +157,7 @@ export function claimStoredReferral(eventSlug: string, userId: string): void {
 	const { userId: previousUserId, usedAt = 0, links } = readStoredReferral(eventSlug);
 	const isSomeoneElse = previousUserId !== undefined && previousUserId !== userId;
 	updateStoredReferral(eventSlug, {
-		...(isSomeoneElse && { links: links?.filter(link => link.openedAt > usedAt), typed: undefined, typedAt: undefined }),
+		...(isSomeoneElse && { links: links?.filter(link => link.openedAt > usedAt), typed: undefined, typedAt: undefined, accountCode: undefined }),
 		userId,
 		usedAt: Date.now()
 	});
@@ -167,12 +182,13 @@ export function clearAllStoredReferrals(): void {
 
 /**
  * The code to fill in on the registration form: the link the visitor just opened, then what they entered in the form
- * before, then the code saved on their account.
+ * before, then the code saved on their account. `accountCode` is undefined when the account can't be read, and so is the
+ * result when nothing in this browser tells the code either.
  */
-export function resolveFormReferralCode({ links, typed, typedAt = 0 }: StoredReferral, accountCode: string | null, now: number): string {
+export function resolveFormReferralCode({ links, typed, typedAt = 0, accountCode: savedCode }: StoredReferral, accountCode: string | null | undefined, now: number): string | undefined {
 	const link = links?.[0];
 	if (typed !== undefined && typedAt >= (link?.openedAt ?? 0) && now - typedAt < TYPED_CODE_LIFETIME_MS) return typed;
-	return link?.code || accountCode || "";
+	return link?.code || (accountCode === undefined ? savedCode : (accountCode ?? ""));
 }
 
 export const buildReferralUrl = (origin: string, locale: string, eventSlug: string, code: string): string => `${origin}/${locale}/${encodeURIComponent(eventSlug)}?ref=${encodeURIComponent(code)}`;

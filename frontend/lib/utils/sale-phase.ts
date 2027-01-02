@@ -16,11 +16,15 @@ export function currentSalePhase({ salePhase, saleOpensAt, preRegistrationStart 
 	return salePhase;
 }
 
-/** What the event page tells a visitor. `legacy` is the page as it was before sale phases, for an older backend. */
-export type EventStage = "registered" | "legacy" | "beforeSale" | "beforePreRegistration" | "preRegistration" | "open" | "closed";
+/**
+ * What the event page tells a visitor. `legacy` is the page as it was before sale phases, for an older backend, and
+ * `unknown` is for when nobody knows whether they have a ticket.
+ */
+export type EventStage = "registered" | "unknown" | "legacy" | "beforeSale" | "beforePreRegistration" | "preRegistration" | "open" | "closed";
 
-export function getEventStage(event: EventSale, hasTicket: boolean, now: Date): EventStage {
+export function getEventStage(event: EventSale, hasTicket: boolean | null, now: Date): EventStage {
 	if (hasTicket) return "registered";
+	if (hasTicket === null) return "unknown";
 	const phase = currentSalePhase(event, now);
 	if (phase === null) return "legacy";
 	if (phase === "upcoming") return event.preRegistrationStart ? "beforePreRegistration" : "beforeSale";

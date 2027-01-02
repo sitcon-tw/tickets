@@ -1,13 +1,20 @@
 import { isHttpStatus } from "@/lib/types/client";
 import { dropReferralCode, getPendingReferralCode, readStoredReferral, resolveFormReferralCode, settleReferralCode } from "@/lib/utils/referral-link";
-import { referralsAPI } from "./endpoints";
+import { authAPI, referralsAPI } from "./endpoints";
 
 const inFlight = new Map<string, Promise<void>>();
 
-async function save(eventId: string, code: string, openedAt: number): Promise<void> {
+/** Returns the code that the account has now */
+async function save(eventId: string, code: string, openedAt: number, userId: string | undefined): Promise<string> {
 	// Nobody knows when a code from before the links were dated was opened, so it doesn't replace one the account already has
-	if (openedAt === 0 && (await referralsAPI.getSource(eventId)).data.referralCode) return;
+	const existingCode = openedAt === 0 && (await referralsAPI.getSource(eventId)).data.referralCode;
+	if (existingCode) return existingCode;
+
+	// Someone else may have signed in, in another tab, since the page found out who this is. The code is not for them.
+	const session = await authAPI.getSession({ skipAuthRedirect: true });
+	if (!session || session.user.id !== userId) throw new Error("Someone else is signed in now");
 	await referralsAPI.updateSource(eventId, { code });
+	return code;
 }
 
 /**
@@ -17,7 +24,8 @@ async function save(eventId: string, code: string, openedAt: number): Promise<vo
  * Only for someone who is signed in, after `claimStoredReferral`, and with a backend that tells the `salePhase`.
  */
 export function saveReferralSource(eventSlug: string, eventId: string): Promise<void> {
-	const link = readStoredReferral(eventSlug).links?.[0];
+	const { links, userId } = readStoredReferral(eventSlug);
+	const link = links?.[0];
 	if (!link?.code) return Promise.resolve();
 
 	const { code, openedAt } = link;
@@ -25,8 +33,8 @@ export function saveReferralSource(eventSlug: string, eventId: string): Promise<
 	const running = inFlight.get(key);
 	if (running) return running;
 
-	const request = save(eventId, code, openedAt)
-		.then(() => settleReferralCode(eventSlug, code))
+	const request = save(eventId, code, openedAt, userId)
+		.then(accountCode => settleReferralCode(eventSlug, code, accountCode))
 		.catch((error: unknown) => {
 			if (isHttpStatus(error, 422) || isHttpStatus(error, 400)) {
 				dropReferralCode(eventSlug, code);
@@ -38,6 +46,33 @@ export function saveReferralSource(eventSlug: string, eventId: string): Promise<
 		.finally(() => inFlight.delete(key));
 	inFlight.set(key, request);
 	return request;
+}
+
+/** The code saved on the account, null when there is none */
+async function getAccountReferralCode(eventId: string): Promise<string | null> {
+	try {
+		return (await referralsAPI.getSource(eventId)).data.referralCode;
+	} catch (error) {
+		// The other failures that may pass have been retried already
+		if (!isHttpStatus(error, 500)) throw error;
+		await new Promise(resolve => setTimeout(resolve, 1000));
+		return (await referralsAPI.getSource(eventId)).data.referralCode;
+	}
+}
+
+/**
+ * The code to fill in on the registration form, along with the one on the account. Undefined when the account can't be read
+ * and this browser doesn't know the code either, so that the form can tell. Same conditions as `saveReferralSource`.
+ */
+export async function loadFormReferralCode(eventSlug: string, eventId: string): Promise<string | undefined> {
+	await saveReferralSource(eventSlug, eventId);
+	let accountCode: string | null | undefined;
+	try {
+		accountCode = await getAccountReferralCode(eventId);
+	} catch (error) {
+		console.warn("Failed to load the referral code of this account:", error);
+	}
+	return resolveFormReferralCode(readStoredReferral(eventSlug), accountCode, Date.now());
 }
 
 /** `hasReferralAPI`: whether the backend tells the event's `salePhase`. An older one can't keep the code on the account. */

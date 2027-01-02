@@ -199,7 +199,7 @@ export const referralsAPI = {
 	getSource: (eventId: string) => apiClient.get(`/api/events/${eventId}/referral-source`, {}, ApiResponseSchema(ReferralSourceSchema), { skipAuthRedirect: true }),
 
 	updateSource: (eventId: string, data: ReferralSourceUpdateRequest) =>
-		apiClient.put(`/api/events/${eventId}/referral-source`, data, ApiResponseSchema(ReferralSourceSchema), { skipAuthRedirect: true }),
+		apiClient.put(`/api/events/${eventId}/referral-source`, data, ApiResponseSchema(ReferralSourceSchema), { skipAuthRedirect: true, skipRetry: true }),
 
 	/** For backends without `getMine` */
 	getReferralLink: (regId: string) => apiClient.get(`/api/registrations/${regId}/referral-link`, {}, ApiResponseSchema(ReferralLinkSchema)),

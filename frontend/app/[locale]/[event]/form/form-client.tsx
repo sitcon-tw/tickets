@@ -9,7 +9,7 @@ import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { eventsAPI, referralsAPI, registrationsAPI, smsVerificationAPI, ticketsAPI } from "@/lib/api/endpoints";
-import { saveReferralSource } from "@/lib/api/referral-source";
+import { loadFormReferralCode } from "@/lib/api/referral-source";
 import { isHttpStatus } from "@/lib/types/client";
 import type { FormDataType } from "@/lib/types/data";
 import { focusFormField, getFormErrorMessages, getFormErrorsFromApiError, normalizeTicketFormFields, toFormData } from "@/lib/utils/formFields";
@@ -179,6 +179,14 @@ const formPageTranslations = {
 		"zh-Hant": "推薦人：",
 		en: "Referred by: "
 	},
+	referralCodeLoadFailed: {
+		"zh-Hant": "推薦碼載入失敗，不影響索票。",
+		en: "Your referral code couldn't be loaded. You can still claim a ticket."
+	},
+	reload: {
+		"zh-Hant": "重新載入",
+		en: "Try again"
+	},
 	referralCodeInvalid: {
 		"zh-Hant": "推薦碼無效，請修改或清空",
 		en: "This referral code is invalid. Please correct it or leave it blank"
@@ -263,6 +271,7 @@ type RegistrationFormViewProps = {
 	referralCode: string;
 	referrerName: string | null;
 	referralError: string | undefined;
+	isReferralLoadFailed: boolean;
 	agreeToTerms: boolean;
 	isSubmitting: boolean;
 	holdRemaining: string | null;
@@ -271,6 +280,7 @@ type RegistrationFormViewProps = {
 	onValueChange: (fieldId: string, value: string | boolean | string[]) => void;
 	onAgreeChange: (agree: boolean) => void;
 	onReferralCodeChange: (referralCode: string) => void;
+	onReferralReload: () => void;
 };
 
 function RegistrationFormView({
@@ -287,6 +297,7 @@ function RegistrationFormView({
 	referralCode,
 	referrerName,
 	referralError,
+	isReferralLoadFailed,
 	agreeToTerms,
 	isSubmitting,
 	holdRemaining,
@@ -294,7 +305,8 @@ function RegistrationFormView({
 	onSubmit,
 	onValueChange,
 	onAgreeChange,
-	onReferralCodeChange
+	onReferralCodeChange,
+	onReferralReload
 }: RegistrationFormViewProps) {
 	return (
 		<main className="mt-24 px-4 pb-16 md:mt-32">
@@ -375,6 +387,14 @@ function RegistrationFormView({
 								onChange={e => onReferralCodeChange(e.target.value)}
 								placeholder={t.referralCode}
 							/>
+							{isReferralLoadFailed && (
+								<div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-3 text-sm">
+									<p>{t.referralCodeLoadFailed}</p>
+									<Button type="button" size="sm" disabled={isSubmitting} onClick={onReferralReload}>
+										{t.reload}
+									</Button>
+								</div>
+							)}
 						</div>
 
 						<div data-field-id={TERMS_FIELD_ID}>
@@ -434,6 +454,7 @@ export default function FormPage({ userId }: { userId: string }) {
 	// Time conditions are evaluated against this clock; it is refreshed periodically and on submit.
 	const [now, setNow] = useState(() => new Date());
 	const [referral, setReferral] = useState<{ code: string; referrerName: string | null; isValid: boolean; isOwnCode: boolean } | null>(null);
+	const [isReferralLoadFailed, setIsReferralLoadFailed] = useState(false);
 	const [hold, setHold] = useState<{ id: string; expiresAt: number } | null>(null);
 	const [holdNow, setHoldNow] = useState(() => serverNow().getTime());
 	const holdRequestRef = useRef<ReturnType<typeof registrationsAPI.hold> | null>(null);
@@ -467,7 +488,19 @@ export default function FormPage({ userId }: { userId: string }) {
 		(code: string) => {
 			referralEditedRef.current = true;
 			storeTypedReferralCode(eventSlug, code);
+			setIsReferralLoadFailed(false);
 			dispatchAutosavedForm({ type: "setReferralCode", referralCode: code });
+		},
+		[eventSlug]
+	);
+
+	const loadReferralCode = useCallback(
+		async (eventId: string) => {
+			setIsReferralLoadFailed(false);
+			const code = await loadFormReferralCode(eventSlug, eventId);
+			if (referralEditedRef.current) return;
+			setIsReferralLoadFailed(code === undefined);
+			dispatchAutosavedForm({ type: "setReferralCode", referralCode: code ?? "" });
 		},
 		[eventSlug]
 	);
@@ -617,18 +650,11 @@ export default function FormPage({ userId }: { userId: string }) {
 				dispatchFormPage({ type: "ticketLoaded", ticketId: parsedData.ticketId });
 				eventIdRef.current = parsedData.eventId;
 
-				const fillInReferralCode = (accountCode: string | null) => {
-					if (referralEditedRef.current) return;
-					dispatchAutosavedForm({ type: "setReferralCode", referralCode: resolveFormReferralCode(readStoredReferral(eventSlug), accountCode, Date.now()) });
-				};
 				// Filled in right away with what this browser knows, then again with the code on the account. The form doesn't wait for it.
-				fillInReferralCode(null);
-				if (currentEvent.salePhase) {
-					void saveReferralSource(eventSlug, currentEvent.id)
-						.then(() => referralsAPI.getSource(currentEvent.id))
-						.then(source => fillInReferralCode(source.data.referralCode))
-						.catch((error: unknown) => console.warn("Failed to load the referral code of this account:", error));
+				if (!referralEditedRef.current) {
+					dispatchAutosavedForm({ type: "setReferralCode", referralCode: resolveFormReferralCode(readStoredReferral(eventSlug), undefined, Date.now()) ?? "" });
 				}
+				if (currentEvent.salePhase) void loadReferralCode(currentEvent.id);
 				invitationCodeRef.current = parsedData.invitationCode || "";
 
 				if (!ticketResponse.success) {
@@ -692,7 +718,7 @@ export default function FormPage({ userId }: { userId: string }) {
 		rememberReferralLink(eventSlug);
 		claimStoredReferral(eventSlug, userId);
 		void initForm();
-	}, [eventSlug, userId, t.noTicketAlert, t.eventNotFound, t.ticketSaleEnded, t.ticketNotYetAvailable, t.ticketSoldOut, t.unknownError, t.loadTicketFailed, t.loadFormFieldsFailed]);
+	}, [eventSlug, userId, loadReferralCode, t.noTicketAlert, t.eventNotFound, t.ticketSaleEnded, t.ticketNotYetAvailable, t.ticketSoldOut, t.unknownError, t.loadTicketFailed, t.loadFormFieldsFailed]);
 
 	// Look up who the code belongs to so the form can show the referrer next to it.
 	useEffect(() => {
@@ -772,6 +798,7 @@ export default function FormPage({ userId }: { userId: string }) {
 			referralCode={referralCode}
 			referrerName={checkedReferral?.referrerName ?? null}
 			referralError={checkedReferral && !checkedReferral.isValid ? (checkedReferral.isOwnCode ? t.referralCodeOwn : t.referralCodeInvalid) : undefined}
+			isReferralLoadFailed={isReferralLoadFailed}
 			agreeToTerms={agreeToTerms}
 			isSubmitting={isSubmitting}
 			holdRemaining={holdRemainingMs === null ? null : formatHoldRemaining(holdRemainingMs)}
@@ -780,6 +807,7 @@ export default function FormPage({ userId }: { userId: string }) {
 			onValueChange={handleValueChange}
 			onAgreeChange={handleAgreeChange}
 			onReferralCodeChange={handleReferralCodeChange}
+			onReferralReload={() => eventIdRef.current && void loadReferralCode(eventIdRef.current)}
 		/>
 	);
 }

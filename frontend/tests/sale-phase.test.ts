@@ -37,6 +37,10 @@ void test("the page has one stage for every state of the event", () => {
 	for (const salePhase of ["upcoming", "preRegistration", "open", "closed", undefined] as const) assert.equal(stage({ salePhase }, true), "registered");
 });
 
+void test("when nobody knows whether the visitor has a ticket, the page doesn't go by the sale", () => {
+	for (const salePhase of ["upcoming", "preRegistration", "open", "closed", undefined] as const) assert.equal(getEventStage({ salePhase }, null, at("12:00:00")), "unknown");
+});
+
 void test("without a sale phase (an older backend) the page stays as it was", () => {
 	assert.equal(getEventStage({ saleOpensAt: undefined }, false, at("21:00:00")), "legacy");
 });

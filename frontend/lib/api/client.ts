@@ -1,4 +1,5 @@
 import { ApiResponseError, HttpError, type APIError, type RetryConfig } from "@/lib/types/client";
+import { getReturnUrl } from "@/lib/utils/login-url";
 import { noteServerDate } from "@/lib/utils/server-clock";
 import { toText } from "@/lib/utils/text";
 import { z } from "zod/v4";
@@ -9,6 +10,8 @@ export type RequestOptions = {
 	 * For background or optional calls that must never move a visitor off the page they are on.
 	 */
 	skipAuthRedirect?: boolean;
+	/** Send the request only once. For one that is no longer right if someone else signs in before it is sent again. */
+	skipRetry?: boolean;
 };
 
 const BLOB_TIMEOUT_MS = 5 * 60 * 1000;
@@ -92,7 +95,7 @@ class APIClient {
 
 			if (!currentPath.includes("/login") && !isHomePage) {
 				const shouldIncludeReturnUrl = !currentPath.includes("/login") && !currentPath.includes("/verify");
-				const returnUrl = shouldIncludeReturnUrl ? encodeURIComponent(currentPath + browserLocation.search) : "";
+				const returnUrl = shouldIncludeReturnUrl ? encodeURIComponent(getReturnUrl(browserLocation)) : "";
 				browserLocation.href = `/${locale}/login${returnUrl ? `?returnUrl=${returnUrl}` : ""}`;
 			}
 			return;
@@ -208,7 +211,7 @@ class APIClient {
 		} catch (error) {
 			const errorInstance = error instanceof Error ? error : new Error("網路發生問題 [C]");
 			// A POST/PATCH that timed out may still have been applied (e.g. an email sent), so only idempotent methods are retried
-			if (attempt > this.retryConfig.maxRetries || !IDEMPOTENT_METHODS.has(config.method ?? "GET") || !this.isRetryableError(errorInstance)) {
+			if (requestOptions?.skipRetry || attempt > this.retryConfig.maxRetries || !IDEMPOTENT_METHODS.has(config.method ?? "GET") || !this.isRetryableError(errorInstance)) {
 				throw errorInstance;
 			}
 
