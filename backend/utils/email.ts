@@ -43,7 +43,7 @@ const getLocalizedValue = (field: Prisma.JsonValue | undefined, locale = "zh-Han
 	if (!field) return "";
 	if (typeof field === "string") return field;
 	if (typeof field === "object" && !Array.isArray(field)) {
-		return toText(field[locale] ?? field["en"] ?? field["zh-Hant"] ?? Object.values(field)[0] ?? "");
+		return toText(field[locale] || field["en"] || field["zh-Hant"] || Object.values(field).find(Boolean) || "");
 	}
 	return toText(field);
 };
@@ -52,7 +52,7 @@ const optionLabel = (option: FormFieldOption, locale: string): string | undefine
 	if (typeof option === "string") return option;
 	const label = "label" in option ? option.label : option;
 	if (typeof label === "string") return label;
-	return label[locale] ?? label["en"] ?? Object.values(label)[0];
+	return label[locale] || label["en"] || Object.values(label).find(Boolean);
 };
 
 const componentLogger = logger.child({ component: "email" });

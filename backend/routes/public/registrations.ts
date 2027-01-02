@@ -7,6 +7,7 @@ import { sendCancellationEmail, sendRegistrationConfirmation } from "#utils/emai
 import { parseJsonObject, safeJsonStringify } from "#utils/json";
 import { conflictResponse, notFoundResponse, serverErrorResponse, successResponse, unauthorizedResponse, validationErrorResponse } from "#utils/response";
 import { isPrismaErrorCode, isUniqueConstraintError } from "#utils/prisma-errors";
+import { findUsableReferral, REFERRAL_CODE_ERRORS, saveReferralSource } from "#utils/referral-source";
 import { PurchaseError, REGISTRATION_HOLD_MS, releaseExpiredHolds, releaseHold, resolveTicketPurchase } from "#utils/registration-hold";
 import { sanitizeObject } from "#utils/sanitize";
 import { resolveRegistrationAnswers } from "#utils/validation";
@@ -146,25 +147,20 @@ const publicRegistrationsRoutes: FastifyPluginAsync = async fastify => {
 
 				let referralCodeId: string | null = null;
 				let referrerRegistrationId: string | null = null;
-				if (referralCode) {
+				if (referralCode?.trim()) {
 					span.addEvent("validating_referral_code");
-					const referral = await prisma.referral.findFirst({
-						where: {
-							code: referralCode,
-							eventId,
-							isActive: true
-						}
-					});
+					const { error, referral } = await findUsableReferral(referralCode, eventId, user.id);
 
-					if (!referral) {
-						span.addEvent("referral_code.invalid");
+					if (error) {
+						span.addEvent("referral_code.invalid", { "referral_code.error": error });
 						span.setStatus({ code: SpanStatusCode.ERROR, message: "Invalid referral code" });
-						const { response, statusCode } = validationErrorResponse("無效的推薦碼");
+						const { response, statusCode } = validationErrorResponse(REFERRAL_CODE_ERRORS[error]);
 						return reply.code(statusCode).send(response);
 					}
 
 					span.setAttribute("referral_code.id", referral.id);
 					referralCodeId = referral.id;
+					// Null when the owner of the code has no registration. Kept for a backend from before 20270102, ReferralUsage is what counts
 					referrerRegistrationId = referral.registrationId;
 				}
 
@@ -307,6 +303,14 @@ const publicRegistrationsRoutes: FastifyPluginAsync = async fastify => {
 					"registration.id": result.id
 				});
 				span.setAttribute("registration.id", result.id);
+
+				if (referralCodeId) {
+					// After the transaction on purpose: the seat is taken, and failing to remember the code must not change that
+					await saveReferralSource(user.id, eventId, referralCodeId).catch(error => {
+						request.log.error({ error }, "Failed to save referral source");
+						span.addEvent("referral_source.failed");
+					});
+				}
 
 				const frontendUrl = process.env.FRONTEND_URI || "http://localhost:4321";
 				// Events without a slug are addressed by the last 6 characters of their id (same as the referral link)

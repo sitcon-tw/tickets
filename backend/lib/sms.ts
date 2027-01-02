@@ -231,8 +231,8 @@ export async function sendVerificationCode(phoneNumber: string, code: string, lo
 
 	try {
 		const messages: Record<Locale, string> = {
-			"zh-Hant": `[SITCONTIX] 您的驗證碼是：${code}\n此驗證碼將在 10 分鐘後過期。(${getSMSProvider() === "kot" ? "naf" : "twsms"})`,
-			en: `[SITCONTIX] Your verification code is: ${code}\nThis code will expire in 10 minutes. (${getSMSProvider() === "kot" ? "naf" : "twsms"})`
+			"zh-Hant": `[SITCONTIX]\n您的驗證碼是：${code} 。此驗證碼將在 10 分鐘後過期。(${getSMSProvider() === "kot" ? "NAF" : "twsms"})`,
+			en: `[SITCONTIX]\nYour verification code is: ${code} . This code will expire in 10 minutes. (${getSMSProvider() === "kot" ? "NAF" : "twsms"})`
 		};
 
 		const message = messages[locale] || messages["zh-Hant"];

@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { getLocalizedText } from "@/lib/utils/localization";
 import type { Ticket } from "@sitcontix/types";
 import { Plus, Trash2 } from "lucide-react";
-import { getQuestionTitle, type FieldFilterState, type FilterConditionState, type Question } from "./types";
+import { getQuestionTitle, optionStoredValue, type FieldFilterState, type FilterConditionState, type Question, type QuestionOption } from "./types";
 
 type UpdateQuestion = (id: string, updates: Partial<Question>) => void;
 type Translations = Record<string, string>;
@@ -143,7 +143,9 @@ type ConditionEditorProps = FilterEditorProps & {
 function ConditionEditor({ question, questions, eventTickets, locale, t, condition, index, onChange, onRemove }: ConditionEditorProps) {
 	const baseId = `condition-${question.id}-${index}`;
 	const referencedField = condition.type === "field" ? questions.find(q => q.id === condition.fieldId) : undefined;
-	const valueOptions = referencedField && (referencedField.type === "select" || referencedField.type === "radio") ? referencedField.options.filter(o => o.en.trim()) : null;
+	const valueOptions = referencedField && (referencedField.type === "select" || referencedField.type === "radio") ? referencedField.options.filter(o => optionStoredValue(o).trim()) : null;
+	// A condition saved before the option gained an English label still holds the Chinese one; keep it selected.
+	const optionValue = (option: QuestionOption) => (condition.value && option["zh-Hant"] === condition.value ? condition.value : optionStoredValue(option));
 	const operator = condition.operator || "equals";
 
 	return (
@@ -237,8 +239,8 @@ function ConditionEditor({ question, questions, eventTickets, locale, t, conditi
 										</SelectTrigger>
 										<SelectContent>
 											{valueOptions.map(option => (
-												<SelectItem key={option.id} value={option.en}>
-													{option.en}
+												<SelectItem key={option.id} value={optionValue(option)}>
+													{getLocalizedText({ en: option.en, "zh-Hant": option["zh-Hant"] }, locale)}
 												</SelectItem>
 											))}
 										</SelectContent>

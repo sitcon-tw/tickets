@@ -2,37 +2,37 @@
 
 import Lanyard from "@/components/Lanyard";
 import QRCodePopup from "@/components/QRCodePopup";
+import ReferralCard from "@/components/referral/ReferralCard";
 import Spinner from "@/components/Spinner";
 import { Button } from "@/components/ui/button";
-import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { Link, useRouter } from "@/i18n/navigation";
-import { eventsAPI, referralsAPI, registrationsAPI } from "@/lib/api/endpoints";
+import { eventsAPI, registrationsAPI } from "@/lib/api/endpoints";
+import { useMyReferral } from "@/lib/hooks/useMyReferral";
 import { getLocalizedText } from "@/lib/utils/localization";
-import { ArrowLeft, Check, CheckCheck, Copy } from "lucide-react";
+import { isSaleOver } from "@/lib/utils/sale-phase";
+import { serverNow } from "@/lib/utils/server-clock";
+import type { PublicEventDetail } from "@sitcontix/types";
+import { ArrowLeft, CheckCheck } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useReducer, useRef, useState } from "react";
+import { Suspense, useEffect, useReducer, useRef } from "react";
 import { findEventRegistration } from "../registration-utils";
 
 type PageStatus = "loading" | "loaded" | "pending" | "notRegistered" | "eventNotFound" | "error";
 
-type ReferralState = { status: "loading" } | { status: "ready"; code: string } | { status: "failed" };
-
 type SuccessRegistrationState = {
 	pageStatus: PageStatus;
-	referral: ReferralState;
+	event: PublicEventDetail | null;
 	registrationId: string | null;
 	registerationTicketName: string | null;
 	checkInToken: string | null;
 	isCancelled: boolean;
 	checkedIn: boolean;
-	useOpass: boolean;
-	opassEventId: string | null;
 };
 
 type SuccessRegistrationAction =
-	| { type: "eventLoaded"; useOpass: boolean; opassEventId: string | null }
+	| { type: "eventLoaded"; event: PublicEventDetail }
 	| {
 			type: "registrationLoaded";
 			registrationId: string;
@@ -41,8 +41,6 @@ type SuccessRegistrationAction =
 			isCancelled: boolean;
 			checkedIn: boolean;
 	  }
-	| { type: "referralLoaded"; referralCode: string }
-	| { type: "referralFailed" }
 	| { type: "pendingRegistration" }
 	| { type: "missingRegistration" }
 	| { type: "eventNotFound" }
@@ -51,7 +49,7 @@ type SuccessRegistrationAction =
 function successRegistrationReducer(state: SuccessRegistrationState, action: SuccessRegistrationAction): SuccessRegistrationState {
 	switch (action.type) {
 		case "eventLoaded":
-			return { ...state, useOpass: action.useOpass, opassEventId: action.opassEventId };
+			return { ...state, event: action.event };
 		case "registrationLoaded":
 			return {
 				...state,
@@ -60,13 +58,8 @@ function successRegistrationReducer(state: SuccessRegistrationState, action: Suc
 				checkInToken: action.checkInToken,
 				registerationTicketName: action.registerationTicketName,
 				isCancelled: action.isCancelled,
-				checkedIn: action.checkedIn,
-				referral: action.isCancelled ? { status: "failed" } : { status: "loading" }
+				checkedIn: action.checkedIn
 			};
-		case "referralLoaded":
-			return { ...state, referral: { status: "ready", code: action.referralCode } };
-		case "referralFailed":
-			return { ...state, referral: { status: "failed" } };
 		case "pendingRegistration":
 			return { ...state, pageStatus: "pending" };
 		case "missingRegistration":
@@ -116,8 +109,6 @@ function navigationLoadingReducer(state: NavigationLoadingState, action: Navigat
 	}
 }
 
-type SuccessTranslations = Record<string, string>;
-
 function StatusView({ title, description, backHref, backLabel }: { title: string; description?: string; backHref: string; backLabel: string }) {
 	return (
 		<main className="h-screen flex flex-col items-center justify-center gap-6 p-8">
@@ -133,108 +124,32 @@ function StatusView({ title, description, backHref, backLabel }: { title: string
 	);
 }
 
-function ReferralCodeCopyButton({ referral, t, copiedCode, onCopy }: { referral: ReferralState; t: SuccessTranslations; copiedCode: boolean; onCopy: () => void }) {
-	return (
-		<button
-			type="button"
-			onClick={onCopy}
-			disabled={referral.status !== "ready"}
-			className="cursor-pointer disabled:cursor-default border-2 border-gray-400 dark:border-gray-500 enabled:hover:bg-gray-300 dark:enabled:hover:bg-gray-700 transition-all duration-200 rounded-md w-fit max-w-full p-1 px-2 text-left"
-		>
-			{referral.status === "loading" ? (
-				<Spinner />
-			) : referral.status === "failed" ? (
-				<span className="font-mono text-lg">{t.loadFailed}</span>
-			) : (
-				<div className="flex items-center gap-2">
-					<span className="font-mono text-sm sm:text-lg break-all">{referral.code}</span>
-					<span className="cursor-pointer shrink-0" title={t.copyInvite}>
-						{copiedCode ? <Check className="text-green-500" /> : <Copy />}
-					</span>
-				</div>
-			)}
-		</button>
-	);
-}
-
-function ReferralUrlCopyButton({
-	referral,
-	t,
-	copiedUrl,
-	eventSlug,
-	locale,
-	isScreenReallySmall,
-	onCopy
-}: {
-	referral: ReferralState;
-	t: SuccessTranslations;
-	copiedUrl: boolean;
-	eventSlug: string;
-	locale: string;
-	isScreenReallySmall: boolean;
-	onCopy: () => void;
-}) {
-	const referralCode = referral.status === "ready" ? referral.code : "";
-	const referralUrl = `${typeof window !== "undefined" ? window.location.origin : ""}/${locale}/${eventSlug}?ref=${referralCode}`;
-	const displayUrl = isScreenReallySmall ? `${referralUrl.substring(0, 10)}...` : referralUrl.length > 20 && !locale.includes("zh") ? `${referralUrl.substring(0, 20)}...` : referralUrl;
-
-	return (
-		<button
-			type="button"
-			onClick={onCopy}
-			disabled={referral.status !== "ready"}
-			className="cursor-pointer disabled:cursor-default border-2 border-gray-400 dark:border-gray-500 enabled:hover:bg-gray-300 dark:enabled:hover:bg-gray-700 transition-all duration-200 rounded-md w-fit max-w-full p-1 px-2 text-left"
-		>
-			{referral.status === "loading" ? (
-				<Spinner />
-			) : referral.status === "failed" ? (
-				<span className="font-mono text-lg">{t.loadFailed}</span>
-			) : (
-				<div className="flex items-center gap-2 min-w-0">
-					<span className="font-mono text-sm sm:text-lg break-all min-w-0" title={referralUrl}>
-						{displayUrl}
-					</span>
-					<span className="cursor-pointer shrink-0" title={t.copyInvite}>
-						{copiedUrl ? <Check className="text-green-500" /> : <Copy />}
-					</span>
-				</div>
-			)}
-		</button>
-	);
-}
-
 function SuccessContent() {
 	const locale = useLocale();
-	const { showAlert } = useAlert();
 	const router = useRouter();
 	const params = useParams();
 	const searchParams = useSearchParams();
 	const autoCheckin = searchParams.has("checkin");
 	const eventSlug = params.event as string;
 
-	const [{ pageStatus, referral, registrationId, registerationTicketName, checkInToken, isCancelled, checkedIn, useOpass, opassEventId }, dispatchRegistration] = useReducer(
-		successRegistrationReducer,
-		{
-			pageStatus: "loading",
-			referral: { status: "loading" },
-			registrationId: null,
-			registerationTicketName: null,
-			checkInToken: null,
-			isCancelled: false,
-			checkedIn: false,
-			useOpass: true,
-			opassEventId: null
-		}
-	);
-	const [copiedCode, setCopiedCode] = useState(false);
-	const [copiedUrl, setCopiedUrl] = useState(false);
+	const [{ pageStatus, event, registrationId, registerationTicketName, checkInToken, isCancelled, checkedIn }, dispatchRegistration] = useReducer(successRegistrationReducer, {
+		pageStatus: "loading",
+		event: null,
+		registrationId: null,
+		registerationTicketName: null,
+		checkInToken: null,
+		isCancelled: false,
+		checkedIn: false
+	});
+	// Someone who cancelled can still have a code, if the event already gives codes to people without a ticket
+	const { referral, retry } = useMyReferral(pageStatus === "loaded" ? event : null, isCancelled ? null : registrationId);
+	const showReferral = !isCancelled || referral.status === "ready";
 	const [{ viewRefLoading, viewRegLoading }, dispatchNavigationLoading] = useReducer(navigationLoadingReducer, {
 		viewRefLoading: false,
 		viewRegLoading: false
 	});
 	const [{ showQRCode, qrValue }, dispatchQrPopup] = useReducer(qrPopupReducer, { showQRCode: false, qrValue: "" });
 	const lanyardAnchorRef = useRef<HTMLDivElement>(null);
-	const [isScreenReallySmall, setIsScreenReallySmall] = useState(false);
 
 	const t = getTranslations(locale, {
 		success: {
@@ -278,20 +193,8 @@ function SuccessContent() {
 			en: "Please check your email inbox"
 		},
 		inviteFriends: {
-			"zh-Hant": "歡迎使用以下推薦碼 邀請朋友一起參加：",
-			en: "Use the following code to invite friends:"
-		},
-		copyInviteLink: {
-			"zh-Hant": "或複製推薦連結：",
-			en: "Or copy referral link:"
-		},
-		copyInvite: {
-			"zh-Hant": "點擊複製",
-			en: "Click to copy"
-		},
-		copyFailed: {
-			"zh-Hant": "複製失敗，請手動複製：",
-			en: "Copy failed, please copy it manually: "
+			"zh-Hant": "歡迎使用以下推薦碼或推薦連結，邀請朋友一起參加：",
+			en: "Use the following code or link to invite friends:"
 		},
 		qrDesc: {
 			"zh-Hant": "如何報到？",
@@ -324,36 +227,6 @@ function SuccessContent() {
 		dispatchQrPopup({ type: "opened", qrValue: token });
 	}
 
-	function handleCopyRefCode() {
-		setCopiedCode(false);
-		if (referral.status !== "ready") return;
-		const code = referral.code;
-		navigator.clipboard
-			.writeText(code)
-			.then(() => {
-				setCopiedCode(true);
-			})
-			.catch(() => {
-				showAlert(t.copyFailed + code, "error");
-			});
-		setTimeout(() => setCopiedCode(false), 2000);
-	}
-
-	function handleCopyRefUrl() {
-		setCopiedUrl(false);
-		if (referral.status !== "ready") return;
-		const url = `${window.location.origin}/${locale}/${eventSlug}?ref=${referral.code}`;
-		navigator.clipboard
-			.writeText(url)
-			.then(() => {
-				setCopiedUrl(true);
-			})
-			.catch(() => {
-				showAlert(t.copyFailed + url, "error");
-			});
-		setTimeout(() => setCopiedUrl(false), 2000);
-	}
-
 	useEffect(() => {
 		const loadSuccessInfo = async () => {
 			let eventRegistration;
@@ -365,7 +238,7 @@ function SuccessContent() {
 					return;
 				}
 
-				dispatchRegistration({ type: "eventLoaded", useOpass: foundEvent.useOpass ?? true, opassEventId: foundEvent.opassEventId ?? null });
+				dispatchRegistration({ type: "eventLoaded", event: foundEvent });
 
 				const registrations = await registrationsAPI.getAll();
 				eventRegistration = findEventRegistration(registrations.data, foundEvent.id);
@@ -404,25 +277,9 @@ function SuccessContent() {
 			if (autoCheckin) {
 				openQRCode(eventRegistration.checkInToken);
 			}
-			try {
-				const code = (await referralsAPI.getReferralLink(eventRegistration.id)).data.referralCode;
-				dispatchRegistration({ type: "referralLoaded", referralCode: code });
-			} catch (error) {
-				console.error("Failed to load referral code:", error);
-				dispatchRegistration({ type: "referralFailed" });
-			}
 		};
 		void loadSuccessInfo();
 	}, [autoCheckin, eventSlug, locale]);
-
-	useEffect(() => {
-		const handleResize = () => {
-			setIsScreenReallySmall(window.innerWidth < 315);
-		};
-		handleResize();
-		window.addEventListener("resize", handleResize);
-		return () => window.removeEventListener("resize", handleResize);
-	}, []);
 
 	const eventPath = `/${eventSlug}`;
 
@@ -451,7 +308,7 @@ function SuccessContent() {
 			<div className="grid grid-cols-1 sm:grid-cols-[60%_40%] md:grid-cols-[50%_50%] max-w-full overflow-hidden">
 				<section className="pt-20 px-4 flex flex-col justify-center sm:items-end items-center min-w-0">
 					<div className="flex w-full max-w-md flex-col gap-4">
-						<h1 className="my-4 text-5xl font-bold">{isCancelled ? t.cancelled : t.success}</h1>
+						<h1 className="my-4 text-4xl font-bold min-[360px]:text-5xl">{isCancelled ? t.cancelled : t.success}</h1>
 						{isCancelled && <p className="text-muted-foreground">{t.cancelledDesc}</p>}
 						{!isCancelled && checkedIn && (
 							<span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-green-500/10 px-3 py-1 text-sm font-medium text-green-700 ring-1 ring-inset ring-green-600/20 dark:text-green-400 dark:ring-green-400/20">
@@ -460,12 +317,14 @@ function SuccessContent() {
 							</span>
 						)}
 						{!isCancelled && <p>{t.emailCheck}</p>}
+						{showReferral && (
+							<>
+								{!isCancelled && <p>{t.inviteFriends}</p>}
+								<ReferralCard eventSlug={eventSlug} referral={referral} onRetry={retry} saleOver={!!event && isSaleOver(event, serverNow())} />
+							</>
+						)}
 						{!isCancelled && (
 							<>
-								<p>{t.inviteFriends}</p>
-								<ReferralCodeCopyButton referral={referral} t={t} copiedCode={copiedCode} onCopy={handleCopyRefCode} />
-								<p>{t.copyInviteLink}</p>
-								<ReferralUrlCopyButton referral={referral} t={t} copiedUrl={copiedUrl} eventSlug={eventSlug} locale={locale} isScreenReallySmall={isScreenReallySmall} onCopy={handleCopyRefUrl} />
 								<h3 className="text-xl font-semibold mt-2">{t.qrDesc}</h3>
 								{checkInToken && (
 									<Button onClick={() => openQRCode(checkInToken)} className="flex items-center gap-2 mb-2">
@@ -488,7 +347,7 @@ function SuccessContent() {
 									{t.viewMyRegistration}
 								</Button>
 							)}
-							{!isCancelled && (
+							{showReferral && (
 								<Button
 									className="flex-1 px-3"
 									isLoading={viewRefLoading}
@@ -510,7 +369,9 @@ function SuccessContent() {
 					<Lanyard position={[0, 0, 20]} gravity={[0, -40, 0]} name={registerationTicketName || undefined} anchorRef={lanyardAnchorRef} />
 				</div>
 			</div>
-			{checkInToken && <QRCodePopup isOpen={showQRCode} onClose={() => dispatchQrPopup({ type: "closed" })} qrValue={qrValue} useOpass={useOpass} opassEventId={opassEventId} />}
+			{checkInToken && (
+				<QRCodePopup isOpen={showQRCode} onClose={() => dispatchQrPopup({ type: "closed" })} qrValue={qrValue} useOpass={event?.useOpass ?? true} opassEventId={event?.opassEventId ?? null} />
+			)}
 		</>
 	);
 }

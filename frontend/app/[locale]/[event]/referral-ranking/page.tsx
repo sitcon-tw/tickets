@@ -14,16 +14,19 @@ type ReferralRankingRoutePageProps = {
 
 export default async function ReferralRankingRoutePage({ params }: ReferralRankingRoutePageProps) {
 	const { locale, event } = await params;
-	const [foundEvent, registrations] = await Promise.all([getServerEvent(event), getServerRegistrations()]);
+	const foundEvent = await getServerEvent(event);
 	if (!foundEvent) {
 		redirect(`/${locale}/`);
 	}
 
-	const eventRegistration = registrations ? findEventRegistration(registrations, foundEvent.id) : undefined;
-	if (registrations && !eventRegistration) {
-		redirect(`/${locale}/`);
+	const rankingData = await getServerReferralRanking(foundEvent.id, 50);
+	// An older backend can't tell people without a ticket where they stand, so they are sent home as before
+	if (rankingData?.currentUserHasTicket === undefined) {
+		const registrations = await getServerRegistrations();
+		if (registrations && !findEventRegistration(registrations, foundEvent.id)) {
+			redirect(`/${locale}/`);
+		}
 	}
 
-	const rankingData = await getServerReferralRanking(foundEvent.id, 50);
-	return <ReferralRanking initialRankingData={rankingData} />;
+	return <ReferralRanking event={foundEvent} initialRankingData={rankingData} />;
 }

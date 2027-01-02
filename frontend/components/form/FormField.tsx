@@ -10,6 +10,7 @@ import TextWithAutocomplete from "@/components/input/TextWithAutocomplete";
 import { InlineMarkdown } from "@/components/MarkdownContent";
 import { FormFieldProps } from "@/lib/types/components";
 import { getLocalizedText, getOptionValue } from "@/lib/utils/localization";
+import { optionValues } from "@sitcontix/types";
 import { useLocale } from "next-intl";
 import React from "react";
 
@@ -21,8 +22,10 @@ function FormFieldComponent({ field, value, onValueChange, pleaseSelectText, err
 	const fieldId = field.id;
 	const fieldDescription = field.description ? getLocalizedText(field.description, locale) : "";
 
+	// An answer stored before the option gained an English label is still in the other language; keep it selected.
+	const answers: unknown[] = Array.isArray(value) ? value : [value];
 	const localizedOptions = (field.options ?? []).map(opt => ({
-		value: getOptionValue(opt),
+		value: optionValues(opt).find(optValue => answers.includes(optValue)) ?? getOptionValue(opt),
 		label: getLocalizedText(opt, locale)
 	}));
 

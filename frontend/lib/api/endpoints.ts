@@ -1,5 +1,6 @@
 import { fetchGravatarName } from "@/lib/gravatar";
 import { isHttpStatus } from "@/lib/types/client";
+import { clearAllStoredReferrals } from "@/lib/utils/referral-link";
 import {
 	AdminEmailCampaignSchema,
 	AdminRegistrationSchema,
@@ -15,8 +16,10 @@ import {
 	GoogleSheetsSettingsSchema,
 	InvitationCodeSchema,
 	InvitationCodeVerificationSchema,
+	MyReferralSchema,
 	PasskeySchema,
 	PermissionsResponseSchema,
+	PublicEventDetailSchema,
 	PublicEventFormFieldSchema,
 	PublicEventListItemSchema,
 	PublicReferralRankingDataSchema,
@@ -24,6 +27,7 @@ import {
 	PublicTicketDetailSchema,
 	PublicTicketListItemSchema,
 	ReferralLinkSchema,
+	ReferralSourceSchema,
 	ReferralValidationSchema,
 	RegistrationHoldSchema,
 	RegistrationSchema,
@@ -41,13 +45,13 @@ import {
 	UserSchema,
 	WebhookDeliverySchema,
 	WebhookEndpointSchema,
+	WebhookResendResponseSchema,
 	WebhookTestResponseSchema,
 	type AdminUserUpdateRequest,
 	type AttendeeRegistrationUpdateRequest,
 	type EmailCampaignCreateRequest,
 	type EmailCampaignStatus,
 	type EmailCampaignUpdateRequest,
-	type Event,
 	type EventCreateRequest,
 	type EventFormFieldCreateRequest,
 	type EventFormFieldReorderRequest,
@@ -58,6 +62,8 @@ import {
 	type InvitationCodeSendEmailRequest,
 	type InvitationCodeUpdateRequest,
 	type InvitationCodeVerifyRequest,
+	type PublicEventDetail,
+	type ReferralSourceUpdateRequest,
 	type ReferralValidateRequest,
 	type RegistrationCreateRequest,
 	type RegistrationHoldRequest,
@@ -101,7 +107,10 @@ export const authAPI = {
 	},
 	getSession: (options?: RequestOptions) => apiClient.get("/api/auth/get-session", {}, SessionSchema.nullable().optional(), options),
 	getPermissions: () => apiClient.get("/api/auth/permissions", {}, ApiResponseSchema(PermissionsResponseSchema.nullable().optional())),
-	signOut: () => apiClient.post("/api/auth/sign-out"),
+	signOut: async () => {
+		await apiClient.post("/api/auth/sign-out");
+		clearAllStoredReferrals();
+	},
 	updateName: (name: string) => apiClient.post("/api/auth/update-user", { name }),
 	signInWithPasskey: async () => {
 		const options = await apiClient.get<PublicKeyCredentialRequestOptionsJSON>("/api/auth/passkey/generate-authenticate-options");
@@ -123,10 +132,10 @@ export const eventsAPI = {
 	getAll: (params?: { isActive?: boolean; upcoming?: boolean }) => apiClient.get("/api/events", params, ApiResponseSchema(z.array(PublicEventListItemSchema))),
 
 	/** Accepts an event id, its slug or the last 6 characters of its id. Hidden events resolve too. */
-	getInfo: (idOrSlug: string) => apiClient.get(`/api/events/${encodeURIComponent(idOrSlug)}/info`, {}, ApiResponseSchema(EventSchema)),
+	getInfo: (idOrSlug: string) => apiClient.get(`/api/events/${encodeURIComponent(idOrSlug)}/info`, {}, ApiResponseSchema(PublicEventDetailSchema)),
 
 	/** Resolves the event a URL segment (slug, id or last 6 characters of the id) points at; null when there is no such event. */
-	findBySlug: async (slug: string): Promise<Event | null> => {
+	findBySlug: async (slug: string): Promise<PublicEventDetail | null> => {
 		try {
 			const response = await eventsAPI.getInfo(slug);
 			return response.success ? response.data : null;
@@ -181,13 +190,23 @@ export const registrationsAPI = {
 	cancel: (id: string) => apiClient.put(`/api/registrations/${id}/cancel`, {}, ApiResponseSchema(z.null()))
 };
 
-// Referrals - Requires Auth
+// Referrals - Requires Auth. The ones that the event page and the form use never redirect: a referral code is an extra and must not get in the way of a registration.
 export const referralsAPI = {
+	/** The signed-in user's own code. Only backends that tell an event's `salePhase` have this and the referral source. */
+	getMine: (eventId: string) => apiClient.get(`/api/events/${eventId}/referral`, {}, ApiResponseSchema(MyReferralSchema), { skipAuthRedirect: true }),
+
+	/** The code of the friend who referred the signed-in user */
+	getSource: (eventId: string) => apiClient.get(`/api/events/${eventId}/referral-source`, {}, ApiResponseSchema(ReferralSourceSchema), { skipAuthRedirect: true }),
+
+	updateSource: (eventId: string, data: ReferralSourceUpdateRequest) =>
+		apiClient.put(`/api/events/${eventId}/referral-source`, data, ApiResponseSchema(ReferralSourceSchema), { skipAuthRedirect: true, skipRetry: true }),
+
+	/** For backends without `getMine` */
 	getReferralLink: (regId: string) => apiClient.get(`/api/registrations/${regId}/referral-link`, {}, ApiResponseSchema(ReferralLinkSchema)),
 
 	getStats: (regId: string) => apiClient.get(`/api/registrations/referral-stats/${regId}`, {}, ApiResponseSchema(RegistrationStatsSchema)),
 
-	validate: (data: ReferralValidateRequest) => apiClient.post("/api/referrals/validate", data, ApiResponseSchema(ReferralValidationSchema)),
+	validate: (data: ReferralValidateRequest) => apiClient.post("/api/referrals/validate", data, ApiResponseSchema(ReferralValidationSchema), { skipAuthRedirect: true }),
 
 	getRanking: (eventId: string, limit?: number) => apiClient.get("/api/referrals/ranking", { eventId, limit }, ApiResponseSchema(PublicReferralRankingDataSchema))
 };
@@ -408,6 +427,9 @@ export const adminWebhooksAPI = {
 
 	getFailedDeliveries: (eventId: string, params?: { page?: number; limit?: number }) =>
 		apiClient.get(`/api/admin/events/${eventId}/webhook/failed-deliveries`, params, ApiResponseSchema(z.array(WebhookDeliverySchema))),
+
+	/** Sends one batch; call again with `nextCursor` until it is null */
+	resendRegistrations: (eventId: string, cursor?: string) => apiClient.post(`/api/admin/events/${eventId}/webhook/resend-registrations`, { cursor }, ApiResponseSchema(WebhookResendResponseSchema)),
 
 	retryDelivery: (eventId: string, deliveryId: string) => apiClient.post(`/api/admin/events/${eventId}/webhook/deliveries/${deliveryId}/retry`, {}, ApiResponseSchema(z.null()))
 };

@@ -36,6 +36,15 @@ export function formatDateTime(date: Date): string {
 }
 
 /**
+ * Format a date for display and say that it is Taiwan time, for people who may be elsewhere
+ */
+export function formatTaiwanDateTime(date: Date, locale: string): string {
+	// The date and the time stay on one line
+	const dateTime = formatDateTime(date).replace(" ", "\u00a0");
+	return locale === "en" ? `${dateTime} (Taiwan time, UTC+8)` : `${dateTime}（台灣時間）`;
+}
+
+/**
  * Format date only (YYYY/MM/DD)
  */
 export function formatDate(date: Date): string {
@@ -47,24 +56,6 @@ export function formatDate(date: Date): string {
  */
 export function formatTime(date: Date): string {
 	return formatInUTC8(date, "HH:mm");
-}
-
-/**
- * Compare if date is before current UTC+8 time
- */
-export function isBeforeNowUTC8(date: Date): boolean {
-	const compareDate = toUTC8(date);
-	const now = nowInUTC8();
-	return compareDate < now;
-}
-
-/**
- * Compare if date is after current UTC+8 time
- */
-export function isAfterNowUTC8(date: Date): boolean {
-	const compareDate = toUTC8(date);
-	const now = nowInUTC8();
-	return compareDate > now;
 }
 
 /**

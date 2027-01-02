@@ -1,10 +1,14 @@
 "use client";
 
+import ReferralCard from "@/components/referral/ReferralCard";
 import { Button } from "@/components/ui/button";
 import { getTranslations } from "@/i18n/helpers";
 import { Link, useRouter } from "@/i18n/navigation";
+import { useMyReferral } from "@/lib/hooks/useMyReferral";
 import { getLocalizedText } from "@/lib/utils/localization";
-import type { PublicReferralRankingData, RegistrationStats } from "@sitcontix/types";
+import { isSaleOver } from "@/lib/utils/sale-phase";
+import { serverNow } from "@/lib/utils/server-clock";
+import type { MyReferralStats, PublicEventDetail, PublicReferralRankingData } from "@sitcontix/types";
 import { ArrowLeft, ArrowRight, BadgeCheck, CalendarDays, Ticket, Trophy, Users } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useParams } from "next/navigation";
@@ -23,11 +27,12 @@ function getStatusClass(status: string) {
 }
 
 type ReferralStatusProps = {
-	initialStats: RegistrationStats | null;
+	event: PublicEventDetail;
+	initialStats: MyReferralStats | null;
 	initialRankingData: PublicReferralRankingData | null;
 };
 
-export default function ReferralStatus({ initialStats, initialRankingData }: ReferralStatusProps) {
+export default function ReferralStatus({ event, initialStats, initialRankingData }: ReferralStatusProps) {
 	const locale = useLocale();
 	const router = useRouter();
 	const params = useParams();
@@ -36,6 +41,11 @@ export default function ReferralStatus({ initialStats, initialRankingData }: Ref
 	const stats = initialStats;
 	const rankingData = initialRankingData;
 	const error = !stats || !rankingData;
+	// An older backend can't give the code here, so the page stays as it was
+	const showReferral = event.salePhase !== undefined;
+	const { referral, retry } = useMyReferral(showReferral && !error ? event : null);
+	// Only people with a ticket have a completion page to go back to
+	const backHref = stats?.hasTicket ? `/${eventSlug}/success` : `/${eventSlug}`;
 
 	const t = getTranslations(locale, {
 		title: {
@@ -90,9 +100,25 @@ export default function ReferralStatus({ initialStats, initialRankingData }: Ref
 			"zh-Hant": "尚無推薦記錄",
 			en: "No referrals yet"
 		},
+		howItCounts: {
+			"zh-Hant": "朋友用你的推薦碼完成索票，才算一次成功推薦，只註冊不算；朋友取消報名時會扣除。",
+			en: "A referral counts once your friend has claimed a ticket with your code. Signing up alone doesn't count, and it is taken off again if they cancel."
+		},
+		noTicket: {
+			"zh-Hant": "你還沒有取得門票，所以還不會列入排行榜、抽獎和人氣王。完成索票後，目前累積的次數會一併計入。",
+			en: "You don't have a ticket yet, so you aren't included in the leaderboard, the prize draw or the top referrer award. Once you have claimed one, the referrals you already have will count."
+		},
+		noTicketSaleOver: {
+			"zh-Hant": "你沒有取得門票，所以不會列入排行榜、抽獎和人氣王。",
+			en: "You don't have a ticket, so you aren't included in the leaderboard, the prize draw or the top referrer award."
+		},
 		backToSuccess: {
 			"zh-Hant": "返回成功頁面",
 			en: "Back to Success"
+		},
+		backToEvent: {
+			"zh-Hant": "返回活動頁面",
+			en: "Back to event"
 		},
 		loadFailed: {
 			"zh-Hant": "載入失敗",
@@ -131,7 +157,7 @@ export default function ReferralStatus({ initialStats, initialRankingData }: Ref
 				<div className="flex items-center justify-center h-screen">
 					<div className="text-center">
 						<h1 className="text-2xl font-bold mb-4">{t.loadFailed}</h1>
-						<Button onClick={() => router.push(`/${eventSlug}/success`)}>{t.backToSuccess}</Button>
+						<Button onClick={() => router.push(backHref)}>{stats?.hasTicket ? t.backToSuccess : t.backToEvent}</Button>
 					</div>
 				</div>
 			</>
@@ -146,17 +172,21 @@ export default function ReferralStatus({ initialStats, initialRankingData }: Ref
 
 	return (
 		<main className="mx-auto mt-24 w-full max-w-4xl px-4 pb-16 md:mt-32">
-			<Link href={`/${eventSlug}/success`} className="mb-4 inline-flex items-center gap-1.5 text-sm text-gray-500 transition-colors hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100">
+			<Link href={backHref} className="mb-4 inline-flex items-center gap-1.5 text-sm text-gray-500 transition-colors hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100">
 				<ArrowLeft size={16} />
-				{t.backToSuccess}
+				{stats.hasTicket ? t.backToSuccess : t.backToEvent}
 			</Link>
-			<h1 className="mb-8 text-3xl font-bold md:text-4xl">{t.title}</h1>
+			<h1 className="mb-4 text-3xl font-bold md:text-4xl">{t.title}</h1>
+			<div className="mb-8 space-y-2 text-gray-700 dark:text-gray-300">
+				<p>{t.howItCounts}</p>
+				{!stats.hasTicket && <p className="font-medium text-amber-800 dark:text-amber-300">{isSaleOver(event, serverNow()) ? t.noTicketSaleOver : t.noTicket}</p>}
+			</div>
 
 			{/* Summary ticket: stats on the left, leaderboard entry as the tear-off stub */}
 			<div className="ticket ticket-static mb-10 w-full">
 				<div className="ticket-body">
 					<div className="ticket-main p-6!">
-						<div className="grid grid-cols-2 gap-6">
+						<div className="grid gap-x-6 gap-y-3 min-[360px]:grid-cols-2">
 							<div>
 								<div className="mb-1 flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400">
 									<Users size={14} />
@@ -192,6 +222,8 @@ export default function ReferralStatus({ initialStats, initialRankingData }: Ref
 					</Link>
 				</div>
 			</div>
+
+			{showReferral && <ReferralCard className="mb-10" eventSlug={eventSlug} referral={referral} onRetry={retry} saleOver={isSaleOver(event, serverNow())} />}
 
 			{/* Referral list */}
 			<section>

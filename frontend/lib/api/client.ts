@@ -1,4 +1,6 @@
 import { ApiResponseError, HttpError, type APIError, type RetryConfig } from "@/lib/types/client";
+import { getReturnUrl } from "@/lib/utils/login-url";
+import { noteServerDate } from "@/lib/utils/server-clock";
 import { toText } from "@/lib/utils/text";
 import { z } from "zod/v4";
 
@@ -8,6 +10,8 @@ export type RequestOptions = {
 	 * For background or optional calls that must never move a visitor off the page they are on.
 	 */
 	skipAuthRedirect?: boolean;
+	/** Send the request only once. For one that is no longer right if someone else signs in before it is sent again. */
+	skipRetry?: boolean;
 };
 
 const BLOB_TIMEOUT_MS = 5 * 60 * 1000;
@@ -91,7 +95,7 @@ class APIClient {
 
 			if (!currentPath.includes("/login") && !isHomePage) {
 				const shouldIncludeReturnUrl = !currentPath.includes("/login") && !currentPath.includes("/verify");
-				const returnUrl = shouldIncludeReturnUrl ? encodeURIComponent(currentPath + browserLocation.search) : "";
+				const returnUrl = shouldIncludeReturnUrl ? encodeURIComponent(getReturnUrl(browserLocation)) : "";
 				browserLocation.href = `/${locale}/login${returnUrl ? `?returnUrl=${returnUrl}` : ""}`;
 			}
 			return;
@@ -194,6 +198,7 @@ class APIClient {
 
 	private async requestAttempt<T>(endpoint: string, url: string, config: RequestInit, schema?: z.ZodType<T>, requestOptions?: RequestOptions): Promise<T> {
 		const response = await this.fetchWithTimeout(url, config);
+		noteServerDate(response.headers.get("date"));
 		if (!response.ok) {
 			throw await this.getResponseError(response, requestOptions);
 		}
@@ -206,7 +211,7 @@ class APIClient {
 		} catch (error) {
 			const errorInstance = error instanceof Error ? error : new Error("網路發生問題 [C]");
 			// A POST/PATCH that timed out may still have been applied (e.g. an email sent), so only idempotent methods are retried
-			if (attempt > this.retryConfig.maxRetries || !IDEMPOTENT_METHODS.has(config.method ?? "GET") || !this.isRetryableError(errorInstance)) {
+			if (requestOptions?.skipRetry || attempt > this.retryConfig.maxRetries || !IDEMPOTENT_METHODS.has(config.method ?? "GET") || !this.isRetryableError(errorInstance)) {
 				throw errorInstance;
 			}
 
@@ -256,25 +261,27 @@ class APIClient {
 		return response.blob();
 	}
 
-	async post<T>(endpoint: string, data?: unknown, schema?: z.ZodType<T>): Promise<T> {
+	async post<T>(endpoint: string, data?: unknown, schema?: z.ZodType<T>, requestOptions?: RequestOptions): Promise<T> {
 		return this.request<T>(
 			endpoint,
 			{
 				method: "POST",
 				body: data ? JSON.stringify(data) : "{}"
 			},
-			schema
+			schema,
+			requestOptions
 		);
 	}
 
-	async put<T>(endpoint: string, data?: unknown, schema?: z.ZodType<T>): Promise<T> {
+	async put<T>(endpoint: string, data?: unknown, schema?: z.ZodType<T>, requestOptions?: RequestOptions): Promise<T> {
 		return this.request<T>(
 			endpoint,
 			{
 				method: "PUT",
 				body: data ? JSON.stringify(data) : "{}"
 			},
-			schema
+			schema,
+			requestOptions
 		);
 	}
 

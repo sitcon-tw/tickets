@@ -9,9 +9,14 @@ import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { eventsAPI, referralsAPI, registrationsAPI, smsVerificationAPI, ticketsAPI } from "@/lib/api/endpoints";
+import { loadFormReferralCode } from "@/lib/api/referral-source";
+import { isHttpStatus } from "@/lib/types/client";
 import type { FormDataType } from "@/lib/types/data";
 import { focusFormField, getFormErrorMessages, getFormErrorsFromApiError, normalizeTicketFormFields, toFormData } from "@/lib/utils/formFields";
 import { getLocalizedText } from "@/lib/utils/localization";
+import { claimStoredReferral, clearStoredReferral, readStoredReferral, rememberReferralLink, resolveFormReferralCode, storeTypedReferralCode } from "@/lib/utils/referral-link";
+import { isTicketExpired, isTicketNotYetAvailable } from "@/lib/utils/sale-phase";
+import { serverNow } from "@/lib/utils/server-clock";
 import { legacyTicketSelectionStorageKey, readStoredTicketSelection, ticketSelectionStorageKey } from "@/lib/utils/ticketSelection";
 import { getVisibleFieldIds, LocalizedText, pruneFormData, TicketFormField, validateFormData } from "@sitcontix/types";
 import { ChevronLeft } from "lucide-react";
@@ -22,7 +27,6 @@ import { z } from "zod/v4";
 
 const AutosaveSchema = z.object({
 	formData: z.unknown().optional(),
-	referralCode: z.string().optional().catch(undefined),
 	savedAt: z.number().optional().catch(undefined)
 });
 
@@ -37,6 +41,7 @@ function parseAutosave(raw: string): z.infer<typeof AutosaveSchema> | null {
 }
 
 const TERMS_FIELD_ID = "agreeToTerms";
+const REFERRAL_FIELD_ID = "referralCode";
 const VISIBILITY_REFRESH_MS = 30_000;
 
 function formatHoldRemaining(ms: number) {
@@ -54,7 +59,7 @@ type AutosavedFormAction =
 	| { type: "setField"; name: string; value: FormDataType[string] }
 	| { type: "setReferralCode"; referralCode: string }
 	| { type: "setAgreeToTerms"; agreeToTerms: boolean }
-	| { type: "restore"; formData: FormDataType; referralCode: string };
+	| { type: "restore"; formData: FormDataType };
 
 function autosavedFormReducer(state: AutosavedFormState, action: AutosavedFormAction): AutosavedFormState {
 	switch (action.type) {
@@ -65,8 +70,8 @@ function autosavedFormReducer(state: AutosavedFormState, action: AutosavedFormAc
 		case "setAgreeToTerms":
 			return { ...state, agreeToTerms: action.agreeToTerms };
 		case "restore":
-			// A referral code that came with the current link wins over an older saved one; consent is never restored.
-			return { ...state, formData: action.formData, referralCode: state.referralCode || action.referralCode };
+			// Consent is never restored, and the referral code is kept per event instead of with the answers (see referral-link.ts).
+			return { ...state, formData: action.formData };
 		default:
 			return state;
 	}
@@ -174,9 +179,21 @@ const formPageTranslations = {
 		"zh-Hant": "推薦人：",
 		en: "Referred by: "
 	},
+	referralCodeLoadFailed: {
+		"zh-Hant": "推薦碼載入失敗，不影響索票。",
+		en: "Your referral code couldn't be loaded. You can still claim a ticket."
+	},
+	reload: {
+		"zh-Hant": "重新載入",
+		en: "Try again"
+	},
 	referralCodeInvalid: {
-		"zh-Hant": "推薦碼無效",
-		en: "Invalid referral code"
+		"zh-Hant": "推薦碼無效，請修改或清空",
+		en: "This referral code is invalid. Please correct it or leave it blank"
+	},
+	referralCodeOwn: {
+		"zh-Hant": "不能使用自己的推薦碼，請修改或清空",
+		en: "You can't use your own referral code. Please change it or leave it blank"
 	},
 	submitRegistration: {
 		"zh-Hant": "提交報名",
@@ -253,7 +270,8 @@ type RegistrationFormViewProps = {
 	termsError: string | undefined;
 	referralCode: string;
 	referrerName: string | null;
-	referralInvalid: boolean;
+	referralError: string | undefined;
+	isReferralLoadFailed: boolean;
 	agreeToTerms: boolean;
 	isSubmitting: boolean;
 	holdRemaining: string | null;
@@ -261,7 +279,8 @@ type RegistrationFormViewProps = {
 	onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
 	onValueChange: (fieldId: string, value: string | boolean | string[]) => void;
 	onAgreeChange: (agree: boolean) => void;
-	dispatchAutosavedForm: React.Dispatch<AutosavedFormAction>;
+	onReferralCodeChange: (referralCode: string) => void;
+	onReferralReload: () => void;
 };
 
 function RegistrationFormView({
@@ -277,7 +296,8 @@ function RegistrationFormView({
 	termsError,
 	referralCode,
 	referrerName,
-	referralInvalid,
+	referralError,
+	isReferralLoadFailed,
 	agreeToTerms,
 	isSubmitting,
 	holdRemaining,
@@ -285,7 +305,8 @@ function RegistrationFormView({
 	onSubmit,
 	onValueChange,
 	onAgreeChange,
-	dispatchAutosavedForm
+	onReferralCodeChange,
+	onReferralReload
 }: RegistrationFormViewProps) {
 	return (
 		<main className="mt-24 px-4 pb-16 md:mt-32">
@@ -354,17 +375,27 @@ function RegistrationFormView({
 							/>
 						))}
 
-						<Text
-							label={t.referralCodeOptional}
-							id="referralCode"
-							value={referralCode}
-							required={false}
-							disabled={isSubmitting}
-							description={referrerName ? `${t.referredBy}**${referrerName}**` : undefined}
-							error={referralInvalid ? t.referralCodeInvalid : undefined}
-							onChange={e => dispatchAutosavedForm({ type: "setReferralCode", referralCode: e.target.value })}
-							placeholder={t.referralCode}
-						/>
+						<div data-field-id={REFERRAL_FIELD_ID}>
+							<Text
+								label={t.referralCodeOptional}
+								id={REFERRAL_FIELD_ID}
+								value={referralCode}
+								required={false}
+								disabled={isSubmitting}
+								hint={referrerName ? t.referredBy + referrerName : undefined}
+								error={referralError}
+								onChange={e => onReferralCodeChange(e.target.value)}
+								placeholder={t.referralCode}
+							/>
+							{isReferralLoadFailed && (
+								<div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-3 text-sm">
+									<p>{t.referralCodeLoadFailed}</p>
+									<Button type="button" size="sm" disabled={isSubmitting} onClick={onReferralReload}>
+										{t.reload}
+									</Button>
+								</div>
+							)}
+						</div>
 
 						<div data-field-id={TERMS_FIELD_ID}>
 							<Checkbox
@@ -397,7 +428,7 @@ function RegistrationFormView({
 	);
 }
 
-export default function FormPage() {
+export default function FormPage({ userId }: { userId: string }) {
 	const router = useRouter();
 	const locale = useLocale();
 	const pathname = usePathname();
@@ -422,14 +453,16 @@ export default function FormPage() {
 	const [termsError, setTermsError] = useState<string | undefined>();
 	// Time conditions are evaluated against this clock; it is refreshed periodically and on submit.
 	const [now, setNow] = useState(() => new Date());
-	const [referral, setReferral] = useState<{ code: string; referrerName: string | null; isValid: boolean } | null>(null);
+	const [referral, setReferral] = useState<{ code: string; referrerName: string | null; isValid: boolean; isOwnCode: boolean } | null>(null);
+	const [isReferralLoadFailed, setIsReferralLoadFailed] = useState(false);
 	const [hold, setHold] = useState<{ id: string; expiresAt: number } | null>(null);
-	const [holdNow, setHoldNow] = useState(() => Date.now());
+	const [holdNow, setHoldNow] = useState(() => serverNow().getTime());
 	const holdRequestRef = useRef<ReturnType<typeof registrationsAPI.hold> | null>(null);
 	const holdExpiryHandledRef = useRef(false);
 	const eventIdRef = useRef<string | null>(null);
 	const invitationCodeRef = useRef("");
 	const autosaveRestoredRef = useRef(false);
+	const referralEditedRef = useRef(false);
 
 	const autosaveKey = ticketId ? `formAutosave_${ticketId}` : null;
 	const eventPath = pathname.replace(/\/form$/, "");
@@ -451,6 +484,27 @@ export default function FormPage() {
 		if (agree) setTermsError(undefined);
 	}, []);
 
+	const handleReferralCodeChange = useCallback(
+		(code: string) => {
+			referralEditedRef.current = true;
+			storeTypedReferralCode(eventSlug, code);
+			setIsReferralLoadFailed(false);
+			dispatchAutosavedForm({ type: "setReferralCode", referralCode: code });
+		},
+		[eventSlug]
+	);
+
+	const loadReferralCode = useCallback(
+		async (eventId: string) => {
+			setIsReferralLoadFailed(false);
+			const code = await loadFormReferralCode(eventSlug, eventId);
+			if (referralEditedRef.current) return;
+			setIsReferralLoadFailed(code === undefined);
+			dispatchAutosavedForm({ type: "setReferralCode", referralCode: code ?? "" });
+		},
+		[eventSlug]
+	);
+
 	useEffect(() => {
 		const timer = setInterval(() => setNow(new Date()), VISIBILITY_REFRESH_MS);
 		return () => clearInterval(timer);
@@ -468,7 +522,7 @@ export default function FormPage() {
 
 	useEffect(() => {
 		if (holdExpiresAt === null) return;
-		const timer = setInterval(() => setHoldNow(Date.now()), 1000);
+		const timer = setInterval(() => setHoldNow(serverNow().getTime()), 1000);
 		return () => clearInterval(timer);
 	}, [holdExpiresAt]);
 
@@ -532,7 +586,7 @@ export default function FormPage() {
 			if (result.success) {
 				localStorage.removeItem(ticketSelectionStorageKey);
 				localStorage.removeItem(legacyTicketSelectionStorageKey);
-				localStorage.removeItem("referralCode");
+				clearStoredReferral(eventSlug);
 				localStorage.removeItem("invitationCode");
 				// Clear autosaved form data on successful submission
 				if (autosaveKey) {
@@ -544,7 +598,14 @@ export default function FormPage() {
 			}
 		} catch (error) {
 			const serverErrors = getFormErrorsFromApiError(error);
-			if (serverErrors) {
+			const serverMessage = error instanceof Error ? error.message : "";
+			if (isHttpStatus(error, 422) && serverMessage.includes("推薦碼")) {
+				// The only thing wrong is the optional referral code, so point at it instead of just saying that the registration failed.
+				const isOwnCode = serverMessage.includes("自己");
+				setReferral({ code: referralCode.trim(), referrerName: null, isValid: false, isOwnCode });
+				showAlert(isOwnCode ? t.referralCodeOwn : t.referralCodeInvalid, "error");
+				focusFormField(REFERRAL_FIELD_ID);
+			} else if (serverErrors) {
 				// The server disagrees with this form (validation rules or a time window changed meanwhile).
 				const refreshed = new Date();
 				setNow(refreshed);
@@ -559,7 +620,7 @@ export default function FormPage() {
 					showAlert(t.formChanged, "warning");
 				}
 			} else {
-				showAlert(t.registrationFailedAlert + (error instanceof Error && error.message ? error.message : t.unknownError), "error");
+				showAlert(t.registrationFailedAlert + (serverMessage || t.unknownError), "error");
 			}
 			dispatchFormPage({ type: "submitFailed" });
 		}
@@ -588,7 +649,12 @@ export default function FormPage() {
 
 				dispatchFormPage({ type: "ticketLoaded", ticketId: parsedData.ticketId });
 				eventIdRef.current = parsedData.eventId;
-				dispatchAutosavedForm({ type: "setReferralCode", referralCode: parsedData.referralCode || "" });
+
+				// Filled in right away with what this browser knows, then again with the code on the account. The form doesn't wait for it.
+				if (!referralEditedRef.current) {
+					dispatchAutosavedForm({ type: "setReferralCode", referralCode: resolveFormReferralCode(readStoredReferral(eventSlug), undefined, Date.now()) ?? "" });
+				}
+				if (currentEvent.salePhase) void loadReferralCode(currentEvent.id);
 				invitationCodeRef.current = parsedData.invitationCode || "";
 
 				if (!ticketResponse.success) {
@@ -612,13 +678,13 @@ export default function FormPage() {
 					}
 				}
 
-				const currentTime = new Date();
-				if (ticket.saleEnd && ticket.saleEnd < currentTime) {
+				const currentTime = serverNow();
+				if (isTicketExpired(ticket, currentTime)) {
 					dispatchFormPage({ type: "unavailable", message: t.ticketSaleEnded });
 					return;
 				}
 
-				if (ticket.saleStart && ticket.saleStart > currentTime) {
+				if (isTicketNotYetAvailable(ticket, currentTime)) {
 					dispatchFormPage({ type: "unavailable", message: t.ticketNotYetAvailable });
 					return;
 				}
@@ -629,7 +695,7 @@ export default function FormPage() {
 					holdRequestRef.current ??= registrationsAPI.hold({ eventId: parsedData.eventId, ticketId: parsedData.ticketId, invitationCode: parsedData.invitationCode || undefined });
 					const heldSeat = await holdRequestRef.current;
 					setHold({ id: heldSeat.data.id, expiresAt: heldSeat.data.holdExpiresAt.getTime() });
-					setHoldNow(Date.now());
+					setHoldNow(serverNow().getTime());
 				} catch (error) {
 					holdRequestRef.current = null;
 					const message = error instanceof Error && error.message ? error.message : t.unknownError;
@@ -649,8 +715,10 @@ export default function FormPage() {
 			}
 		}
 
+		rememberReferralLink(eventSlug);
+		claimStoredReferral(eventSlug, userId);
 		void initForm();
-	}, [eventSlug, t.noTicketAlert, t.eventNotFound, t.ticketSaleEnded, t.ticketNotYetAvailable, t.ticketSoldOut, t.unknownError, t.loadTicketFailed, t.loadFormFieldsFailed]);
+	}, [eventSlug, userId, loadReferralCode, t.noTicketAlert, t.eventNotFound, t.ticketSaleEnded, t.ticketNotYetAvailable, t.ticketSoldOut, t.unknownError, t.loadTicketFailed, t.loadFormFieldsFailed]);
 
 	// Look up who the code belongs to so the form can show the referrer next to it.
 	useEffect(() => {
@@ -664,7 +732,7 @@ export default function FormPage() {
 				const result = await referralsAPI.validate({ code, eventId });
 				if (cancelled) return;
 				const data = result.success ? result.data : null;
-				setReferral({ code, isValid: !!data?.isValid, referrerName: data?.isValid ? (data.referrerName ?? null) : null });
+				setReferral({ code, isValid: !!data?.isValid, isOwnCode: !!data?.isOwnCode, referrerName: data?.isValid ? (data.referrerName ?? null) : null });
 			} catch {
 				if (!cancelled) setReferral(null);
 			}
@@ -680,8 +748,8 @@ export default function FormPage() {
 		if (!autosaveKey || error || !autosaveRestoredRef.current) return;
 
 		// Consent is deliberately not saved: it has to be given again on every visit.
-		localStorage.setItem(autosaveKey, JSON.stringify({ formData, referralCode, savedAt: Date.now() }));
-	}, [autosaveKey, error, formData, referralCode]);
+		localStorage.setItem(autosaveKey, JSON.stringify({ formData, savedAt: Date.now() }));
+	}, [autosaveKey, error, formData]);
 
 	useEffect(() => {
 		if (!autosaveKey || loading || error || autosaveRestoredRef.current) return;
@@ -697,10 +765,9 @@ export default function FormPage() {
 					const fieldIds = new Set(formFields.map(field => field.id));
 					const savedAnswers = toFormData(parsed.formData);
 					const restoredAnswers = Object.fromEntries(Object.entries(savedAnswers).filter(([fieldId]) => fieldIds.has(fieldId)));
-					const restoredReferralCode = parsed.referralCode ?? "";
 
-					if (Object.keys(restoredAnswers).length > 0 || restoredReferralCode) {
-						dispatchAutosavedForm({ type: "restore", formData: restoredAnswers, referralCode: restoredReferralCode });
+					if (Object.keys(restoredAnswers).length > 0) {
+						dispatchAutosavedForm({ type: "restore", formData: restoredAnswers });
 						showAlert(t.autosaveRestored, "info");
 					}
 				} else {
@@ -713,6 +780,8 @@ export default function FormPage() {
 
 		autosaveRestoredRef.current = true;
 	}, [autosaveKey, loading, error, formFields, showAlert, t.autosaveRestored]);
+
+	const checkedReferral = referral?.code === referralCode.trim() ? referral : null;
 
 	return (
 		<RegistrationFormView
@@ -727,8 +796,9 @@ export default function FormPage() {
 			fieldErrors={fieldErrors}
 			termsError={termsError}
 			referralCode={referralCode}
-			referrerName={referral?.code === referralCode.trim() ? referral.referrerName : null}
-			referralInvalid={referral?.code === referralCode.trim() && !referral.isValid}
+			referrerName={checkedReferral?.referrerName ?? null}
+			referralError={checkedReferral && !checkedReferral.isValid ? (checkedReferral.isOwnCode ? t.referralCodeOwn : t.referralCodeInvalid) : undefined}
+			isReferralLoadFailed={isReferralLoadFailed}
 			agreeToTerms={agreeToTerms}
 			isSubmitting={isSubmitting}
 			holdRemaining={holdRemainingMs === null ? null : formatHoldRemaining(holdRemainingMs)}
@@ -736,7 +806,8 @@ export default function FormPage() {
 			onSubmit={handleSubmit}
 			onValueChange={handleValueChange}
 			onAgreeChange={handleAgreeChange}
-			dispatchAutosavedForm={dispatchAutosavedForm}
+			onReferralCodeChange={handleReferralCodeChange}
+			onReferralReload={() => eventIdRef.current && void loadReferralCode(eventIdRef.current)}
 		/>
 	);
 }

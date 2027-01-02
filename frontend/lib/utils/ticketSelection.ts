@@ -8,7 +8,6 @@ export const legacyTicketSelectionStorageKey = "formData";
 const StoredTicketSelectionSchema = z.object({
 	ticketId: z.string().optional().catch(undefined),
 	eventId: z.string().optional().catch(undefined),
-	referralCode: z.string().optional().catch(undefined),
 	invitationCode: z.string().optional().catch(undefined)
 });
 export type StoredTicketSelection = z.infer<typeof StoredTicketSelectionSchema>;

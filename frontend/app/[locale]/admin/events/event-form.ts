@@ -197,7 +197,7 @@ function isHttpUrl(value: string) {
 export function validateEventForm(form: EventFormState, messages: ValidationMessages): EventFormErrors {
 	const errors: EventFormErrors = {};
 
-	if (!form.nameEn.trim()) errors.nameEn = messages.nameRequired;
+	if (!form.nameZhHant.trim()) errors.nameZhHant = messages.nameRequired;
 
 	const slug = form.slug.trim();
 	if (slug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) errors.slug = messages.slugInvalid;

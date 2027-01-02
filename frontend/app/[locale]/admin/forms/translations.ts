@@ -102,10 +102,11 @@ export function useFormsTranslations(locale: string) {
 				tabConditions: { "zh-Hant": "顯示條件", en: "Conditions" },
 				hasIssues: { "zh-Hant": "有問題", en: "Has issues" },
 				fieldName: { "zh-Hant": "欄位名稱", en: "Field name" },
-				nameEnPlaceholder: { "zh-Hant": "英文名稱（必填）", en: "English name (required)" },
+				nameEnPlaceholder: { "zh-Hant": "英文名稱（選填）", en: "English name (optional)" },
+				nameZhHantPlaceholder: { "zh-Hant": "繁體中文名稱（必填）", en: "Traditional Chinese name (required)" },
 				fieldNameHelp: {
-					"zh-Hant": "英文名稱必填且不可重複，同時作為報名資料的識別名稱。支援 Markdown 行內語法（粗體、斜體、連結等）。",
-					en: "The English name is required and must be unique. It also identifies the answer in registration data. Inline Markdown (bold, italic, links…) is supported."
+					"zh-Hant": "繁體中文名稱必填且不可重複，英文選填。支援 Markdown 行內語法（粗體、斜體、連結等）。",
+					en: "The Traditional Chinese name is required and must be unique; English is optional. Inline Markdown (bold, italic, links…) is supported."
 				},
 				fieldType: { "zh-Hant": "欄位類型", en: "Field type" },
 				typeText: { "zh-Hant": "文字輸入", en: "Text input" },
@@ -120,15 +121,16 @@ export function useFormsTranslations(locale: string) {
 				markdownPreview: { "zh-Hant": "預覽", en: "Preview" },
 				optionSettings: { "zh-Hant": "選項", en: "Options" },
 				optionsHelp: {
-					"zh-Hant": "英文名稱必填且不可重複，同時作為儲存的答案值。",
-					en: "The English label is required and unique; it is also the stored answer value."
+					"zh-Hant": "繁體中文名稱必填，英文選填，且不可與其他選項重複。儲存的答案值為英文名稱，未填英文時則為中文名稱。",
+					en: "The Traditional Chinese label is required, English is optional, and labels cannot repeat across options. The stored answer is the English label, or the Chinese one if there is no English."
 				},
 				checkboxOptionsHelp: {
 					"zh-Hant": "沒有選項時為單一勾選框（同意條款等）；有選項時可複選。",
 					en: "With no options this is a single checkbox (e.g. accept terms); with options attendees can tick several."
 				},
 				option: { "zh-Hant": "選項", en: "Option" },
-				optionRequiredPlaceholder: { "zh-Hant": "英文選項（必填）", en: "English option (required)" },
+				optionRequiredPlaceholder: { "zh-Hant": "繁體中文選項（必填）", en: "Traditional Chinese option (required)" },
+				optionEnPlaceholder: { "zh-Hant": "英文選項（選填）", en: "English option (optional)" },
 				optionDuplicate: { "zh-Hant": "選項名稱重複", en: "Duplicate option name" },
 				noOptions: { "zh-Hant": "尚無選項", en: "No options yet" },
 				addOption: { "zh-Hant": "新增選項", en: "Add option" },
@@ -212,11 +214,11 @@ export function useFormsTranslations(locale: string) {
 				pleaseSelect: { "zh-Hant": "請選擇", en: "Please select" },
 
 				// Validation messages
-				issueNameRequired: { "zh-Hant": "請填寫英文欄位名稱", en: "Enter an English field name" },
+				issueNameRequired: { "zh-Hant": "請填寫繁體中文欄位名稱", en: "Enter a Traditional Chinese field name" },
 				issueNameDuplicate: { "zh-Hant": "欄位名稱與其他欄位重複，請改用不同名稱", en: "Another field has the same name. Use a unique name" },
 				issueOptionsRequired: { "zh-Hant": "此類型至少需要一個選項", en: "This field type needs at least one option" },
-				issueOptionNameRequired: { "zh-Hant": "每個選項都需要填寫英文名稱", en: "Every option needs an English label" },
-				issueOptionDuplicate: { "zh-Hant": "有選項的英文名稱重複", en: "Some options share the same English label" },
+				issueOptionNameRequired: { "zh-Hant": "每個選項都需要填寫繁體中文名稱", en: "Every option needs a Traditional Chinese label" },
+				issueOptionDuplicate: { "zh-Hant": "有選項的名稱重複", en: "Some options share the same label" },
 				issueRegexInvalid: { "zh-Hant": "驗證正規表達式無效", en: "The validation regex is not valid" },
 				issueFilterNoConditions: { "zh-Hant": "已啟用條件顯示但沒有任何條件", en: "Conditional display is on but there are no conditions" },
 				issueConditionNoTicket: { "zh-Hant": "有票種條件尚未選擇票種", en: "A ticket condition has no ticket selected" },
@@ -234,5 +236,5 @@ export function useFormsTranslations(locale: string) {
 	);
 }
 
-export const NEW_FIELD_NAMES = { en: "New question", zhHant: "新問題" };
+export const NEW_FIELD_NAME = "新問題";
 export const COPY_SUFFIX = { en: "(copy)", zhHant: "（副本）" };

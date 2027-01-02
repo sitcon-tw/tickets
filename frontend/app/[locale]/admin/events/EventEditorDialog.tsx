@@ -313,7 +313,7 @@ export function EventEditorDialog({ open, editingEvent, activeTab, form, errors,
 
 							{languageConfig.map(lang => {
 								const placeholder = languagePlaceholders[lang.value];
-								const required = lang.value === "en";
+								const required = lang.value === "zh-Hant";
 								const description = form[lang.fields.desc];
 								return (
 									<TabsContent key={lang.value} value={lang.value} className="mt-2 space-y-4">

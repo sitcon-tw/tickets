@@ -1,4 +1,5 @@
 import prisma from "#config/database";
+import type { Prisma } from "#prisma/generated/prisma/client";
 import { logger } from "#utils/logger";
 
 const componentLogger = logger.child({ component: "registration-hold" });
@@ -56,6 +57,19 @@ export async function releaseExpiredHolds(): Promise<number> {
 	}
 
 	return released;
+}
+
+/** Whether a registration with this status takes up a seat, i.e. is counted in its ticket's `soldCount` */
+export const holdsSeat = (status: string): boolean => status !== "cancelled";
+
+/**
+ * Lock a registration until the transaction ends and return its current status, or null when it no longer exists.
+ * Decide `soldCount` changes from this status, not from an earlier read: a concurrent cancellation or hold
+ * expiry would otherwise give the same seat back twice.
+ */
+export async function lockRegistrationStatus(tx: Prisma.TransactionClient, id: string): Promise<string | null> {
+	const rows = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "registration" WHERE id = ${id} FOR UPDATE`;
+	return rows[0]?.status ?? null;
 }
 
 export function startHoldSweeper(): NodeJS.Timeout {

@@ -478,7 +478,8 @@ const adminTicketsRoutes: FastifyPluginAsync = async fastify => {
 				const ticketsWithAvailability = tickets.map(ticket => {
 					const now = new Date();
 					const isOnSale = (!ticket.saleStart || now >= ticket.saleStart) && (!ticket.saleEnd || now <= ticket.saleEnd);
-					const available = ticket.quantity - ticket.soldCount;
+					// An admin can reactivate a registration on a sold-out ticket, so soldCount can exceed quantity
+					const available = Math.max(0, ticket.quantity - ticket.soldCount);
 					const isSoldOut = available <= 0;
 
 					return {
