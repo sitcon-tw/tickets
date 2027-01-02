@@ -3,6 +3,7 @@ import { tracer } from "#lib/tracing";
 import { requireEventAccess } from "#middleware/auth";
 import { eventDashboardSchemas } from "#schemas";
 import { logger } from "#utils/logger";
+import { getReferralStandings } from "#utils/referral";
 import { notFoundResponse, serverErrorResponse, successResponse } from "#utils/response";
 import { formatDateOnly, nowInUTC8 } from "#utils/timezone";
 import { SpanStatusCode } from "@opentelemetry/api";
@@ -139,18 +140,10 @@ const eventDashboardRoutes: FastifyPluginAsync = async (fastify, _options) => {
 
 				span.addEvent("query.referral_stats.start");
 
-				// Get referral statistics for this event
-				const [totalReferrals, activeReferrers] = await Promise.all([
-					prisma.referralUsage.count({
-						where: { eventId }
-					}),
-					prisma.referral.count({
-						where: {
-							eventId,
-							isActive: true
-						}
-					})
-				]);
+				// Get referral statistics for this event. Most people have a code, so only those who referred someone count as active.
+				const referrers = (await getReferralStandings(eventId)).filter(({ referralCount }) => referralCount > 0);
+				const activeReferrers = referrers.length;
+				const totalReferrals = referrers.reduce((sum, { referralCount }) => sum + referralCount, 0);
 
 				// Share of registrations that came through a referral (0-100). A registration uses at most one referral, but clamp anyway
 				// so the value always satisfies the shared dashboard schema.

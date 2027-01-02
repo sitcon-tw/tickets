@@ -8,6 +8,8 @@ import { SpanStatusCode } from "@opentelemetry/api";
 import { errorMessage } from "#utils/error";
 import { parseJsonObject, safeJsonParse } from "#utils/json";
 import { parseFormFieldOptions } from "#utils/form-fields";
+import { getReferralStandings } from "#utils/referral";
+import { referrerOf, referrerSelect } from "#utils/referrer";
 import {
 	optionValues,
 	stripInlineMarkdown,
@@ -43,7 +45,7 @@ const getLocalizedValue = (field: Prisma.JsonValue | undefined, locale = "zh-Han
 	if (!field) return "";
 	if (typeof field === "string") return field;
 	if (typeof field === "object" && !Array.isArray(field)) {
-		return toText(field[locale] ?? field["en"] ?? field["zh-Hant"] ?? Object.values(field)[0] ?? "");
+		return toText(field[locale] || field["en"] || field["zh-Hant"] || Object.values(field).find(Boolean) || "");
 	}
 	return toText(field);
 };
@@ -52,7 +54,7 @@ const optionLabel = (option: FormFieldOption, locale: string): string | undefine
 	if (typeof option === "string") return option;
 	const label = "label" in option ? option.label : option;
 	if (typeof label === "string") return label;
-	return label[locale] ?? label["en"] ?? Object.values(label)[0];
+	return label[locale] || label["en"] || Object.values(label).find(Boolean);
 };
 
 const componentLogger = logger.child({ component: "email" });
@@ -562,9 +564,6 @@ export const calculateRecipients = async (filters: TargetAudience | null): Promi
 		} else {
 			where.status = "confirmed";
 		}
-		if (filters?.hasReferrals !== undefined) {
-			where.referredBy = filters.hasReferrals ? { not: null } : null;
-		}
 		if (filters?.registeredAfter || filters?.registeredBefore) {
 			where.createdAt = {
 				...(filters.registeredAfter && { gte: filters.registeredAfter }),
@@ -577,7 +576,8 @@ export const calculateRecipients = async (filters: TargetAudience | null): Promi
 			include: {
 				user: { select: { id: true, name: true, email: true, role: true } },
 				event: true,
-				ticket: true
+				ticket: true,
+				referralUsage: { select: referrerSelect }
 			}
 		});
 
@@ -588,10 +588,19 @@ export const calculateRecipients = async (filters: TargetAudience | null): Promi
 			const roles = new Set<string>(filters.roles);
 			registrations = registrations.filter(r => r.user && roles.has(r.user.role));
 		}
+		// Whether they registered with someone else's referral code
+		if (filters?.hasReferrals !== undefined) {
+			registrations = registrations.filter(r => (referrerOf(r) !== null) === filters.hasReferrals);
+		}
+		// Whether someone else registered with theirs. Having a code says nothing: everyone can get one.
 		if (filters?.isReferrer !== undefined) {
-			const referrerIds = await prisma.referral.findMany({ select: { registrationId: true } });
-			const referrerIdSet = new Set(referrerIds.map(r => r.registrationId));
-			registrations = registrations.filter(r => (filters.isReferrer ? referrerIdSet.has(r.id) : !referrerIdSet.has(r.id)));
+			const referrers = new Set<string>();
+			for (const eventId of new Set(registrations.map(r => r.eventId))) {
+				for (const { userId, referralCount } of await getReferralStandings(eventId)) {
+					if (referralCount > 0) referrers.add(`${eventId}:${userId}`);
+				}
+			}
+			registrations = registrations.filter(r => referrers.has(`${r.eventId}:${r.userId}`) === filters.isReferrer);
 		}
 
 		const uniqueEmails = new Map<string, CampaignRecipient>();

@@ -10,15 +10,25 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAlert } from "@/contexts/AlertContext";
 import { getTranslations } from "@/i18n/helpers";
-import { adminEventsAPI } from "@/lib/api/endpoints";
+import { adminEventsAPI, adminTicketsAPI } from "@/lib/api/endpoints";
 import { formatDateTime as formatDateTimeUTC8, fromDateTimeLocalString } from "@/lib/utils/timezone";
-import type { Event } from "@sitcontix/types";
+import type { Event, Ticket } from "@sitcontix/types";
 import { CalendarDays, Plus } from "lucide-react";
 import { useLocale } from "next-intl";
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createEventsColumns, type EventStatus, type EventWithStatus } from "./columns";
 import { EventEditorDialog } from "./EventEditorDialog";
-import { eventsPageReducer, type EventFormErrors, initialEventsPageState, isFormDirty, tabOrder, tabsWithErrors, validateEventForm } from "./event-form";
+import {
+	eventsPageReducer,
+	type EventFormErrors,
+	initialEventsPageState,
+	isFormDirty,
+	preRegistrationStartToSend,
+	tabOrder,
+	tabsWithErrors,
+	ticketOnSaleBeforePreRegistration,
+	validateEventForm
+} from "./event-form";
 
 type StatusFilter = "all" | EventStatus;
 
@@ -53,6 +63,7 @@ export default function EventsPage() {
 
 	const [search, setSearch] = useState("");
 	const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+	const [loadedTickets, setLoadedTickets] = useState<{ eventId: string; tickets: Ticket[] } | null>(null);
 	const loadRequestRef = useRef(0);
 
 	const t = getTranslations(locale, {
@@ -95,6 +106,19 @@ export default function EventsPage() {
 		},
 		startDate: { "zh-Hant": "活動開始時間", en: "Event Start" },
 		endDate: { "zh-Hant": "活動結束時間", en: "Event End" },
+		preRegistrationStart: { "zh-Hant": "提前註冊開始時間", en: "Pre-registration Start" },
+		preRegistrationStartHint: {
+			"zh-Hant": "從這個時間起，使用者登入後就能拿到自己的推薦碼，不需要先索票；留空則等一般票種（不需要邀請碼的票種）開放索票後才提供。必須早於活動開始時間。",
+			en: "From this time on, signed-in users can get their own referral code without having a ticket. If empty, codes are available once general tickets (the ones that don't need an invitation code) go on sale. Must be before the event start time."
+		},
+		preRegistrationNoEffect: {
+			"zh-Hant": "一般票種在 {time} 就開放索票，開放後大家都能拿到推薦碼，所以這個設定不會有作用。",
+			en: "General tickets already go on sale at {time}. Everyone can get a referral code from then on, so this setting has no effect."
+		},
+		preRegistrationNoEffectOnSale: {
+			"zh-Hant": "有一般票種沒有設定開始時間，已經開放索票，所以這個設定不會有作用。",
+			en: "A general ticket has no sale start time and is already on sale, so this setting has no effect."
+		},
 		editDeadline: { "zh-Hant": "編輯截止時間", en: "Edit Deadline" },
 		editDeadlineHint: {
 			"zh-Hant": "報名者可以編輯表單的截止時間。若未設定，則以票種販售截止時間或活動開始時間為準。必須早於活動開始時間。",
@@ -136,7 +160,7 @@ export default function EventsPage() {
 		tabFilled: { "zh-Hant": "已填寫活動名稱", en: "Event name filled in" },
 		fixErrors: { "zh-Hant": "有 {count} 個欄位需要修正，請檢查下列分頁：", en: "{count} field(s) need attention. Please check these tabs:" },
 		fixErrorsToast: { "zh-Hant": "尚有欄位未正確填寫，請檢查標示的分頁", en: "Some fields need attention. Check the highlighted tabs." },
-		nameRequired: { "zh-Hant": "請填寫英文活動名稱", en: "Please enter the English event name" },
+		nameRequired: { "zh-Hant": "請填寫繁體中文活動名稱", en: "Please enter the Traditional Chinese event name" },
 		slugInvalid: {
 			"zh-Hant": "僅可使用小寫字母、數字和連字號（例如：sitcon-2026）",
 			en: "Only lowercase letters, numbers, and hyphens (e.g., sitcon-2026)"
@@ -149,6 +173,7 @@ export default function EventsPage() {
 		endRequired: { "zh-Hant": "請選擇活動結束時間", en: "Please choose the event end time" },
 		endBeforeStart: { "zh-Hant": "結束時間必須晚於開始時間", en: "End time must be after the start time" },
 		deadlineAfterStart: { "zh-Hant": "編輯截止時間必須早於活動開始時間", en: "Edit deadline must be before the event start time" },
+		preRegistrationAfterStart: { "zh-Hant": "提前註冊開始時間必須早於活動開始時間", en: "Pre-registration must start before the event start time" },
 		status: { "zh-Hant": "狀態", en: "Status" },
 		actions: { "zh-Hant": "操作", en: "Actions" },
 		save: { "zh-Hant": "儲存", en: "Save" },
@@ -205,13 +230,34 @@ export default function EventsPage() {
 			startRequired: t.startRequired,
 			endRequired: t.endRequired,
 			endBeforeStart: t.endBeforeStart,
-			deadlineAfterStart: t.deadlineAfterStart
+			deadlineAfterStart: t.deadlineAfterStart,
+			preRegistrationAfterStart: t.preRegistrationAfterStart
 		}),
-		[t.nameRequired, t.slugInvalid, t.urlInvalid, t.startRequired, t.endRequired, t.endBeforeStart, t.deadlineAfterStart]
+		[t.nameRequired, t.slugInvalid, t.urlInvalid, t.startRequired, t.endRequired, t.endBeforeStart, t.deadlineAfterStart, t.preRegistrationAfterStart]
 	);
 
 	const errors = useMemo(() => validateEventForm(form, validationMessages), [form, validationMessages]);
 	const visibleErrors: EventFormErrors = submitAttempted ? errors : {};
+
+	// The tickets are only needed to tell when the pre-registration time has no effect, so go without them if they can't
+	// be loaded (e.g. someone who may edit events but not see tickets).
+	const editingEventId = editingEvent?.id;
+	useEffect(() => {
+		if (!editingEventId) return;
+		let cancelled = false;
+		adminTicketsAPI
+			.getAll({ eventId: editingEventId })
+			.then(response => {
+				if (!cancelled && response.success) setLoadedTickets({ eventId: editingEventId, tickets: response.data ?? [] });
+			})
+			.catch(error => console.warn("Failed to load tickets:", error));
+		return () => {
+			cancelled = true;
+		};
+	}, [editingEventId]);
+
+	const ticketOnSale = loadedTickets && loadedTickets.eventId === editingEventId ? ticketOnSaleBeforePreRegistration(form.preRegistrationStart, loadedTickets.tickets) : null;
+	const preRegistrationNotice = ticketOnSale && (ticketOnSale.saleStart ? t.preRegistrationNoEffect.replace("{time}", formatDateTimeUTC8(ticketOnSale.saleStart)) : t.preRegistrationNoEffectOnSale);
 
 	const loadEvents = useCallback(
 		async (showSkeleton: boolean) => {
@@ -295,6 +341,7 @@ export default function EventsPage() {
 			favicon: favicon || undefined,
 			startDate: fromDateTimeLocalString(form.eventStartTime),
 			endDate: fromDateTimeLocalString(form.eventEndTime),
+			preRegistrationStart: preRegistrationStartToSend(form, editingEvent),
 			editDeadline: form.editDeadline ? fromDateTimeLocalString(form.editDeadline) : null,
 			hideEvent: form.hideEvent,
 			useOpass: form.useOpass,
@@ -474,6 +521,7 @@ export default function EventsPage() {
 				form={form}
 				errors={visibleErrors}
 				submitError={submitError}
+				preRegistrationNotice={preRegistrationNotice}
 				isSaving={isSaving}
 				slugPreviewBase={`/${locale}`}
 				t={t}

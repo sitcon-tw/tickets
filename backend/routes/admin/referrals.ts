@@ -6,76 +6,96 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import prisma from "#config/database";
 import type { Prisma } from "#prisma/generated/prisma/client";
 import { tracer } from "#lib/tracing";
-import { requirePermission } from "#middleware/auth";
-import { adminReferralSchemas } from "#schemas";
+import { requireEventAccess, requireEventAccessViaEventBody, requireEventAccessViaRegistrationId, requireEventListAccess } from "#middleware/auth";
+import { adminEventReferralSchemas, adminReferralSchemas, IdParamSchema } from "#schemas";
 import { logger } from "#utils/logger";
+import { getReferralStandings, isRanked } from "#utils/referral";
+import { drawCandidates, generateDrawSeed } from "#utils/referral-draw";
+import { getCountedReferrals } from "#utils/referrer";
 import { notFoundResponse, serverErrorResponse, successResponse, validationErrorResponse } from "#utils/response";
 
 const componentLogger = logger.child({ component: "admin/referrals" });
+
+const TOP_COUNT = 10;
+/** Keeps a very long chain of referrals from exhausting the stack while the response is serialized */
+const MAX_TREE_DEPTH = 100;
+
+const eventNotFound = () => notFoundResponse("活動不存在");
+
+/**
+ * The events a request for statistics covers: the given one, or else every event the user may manage (`allowed`, where
+ * undefined means all). Returns null when the given event doesn't exist or is not theirs.
+ */
+async function coveredEventIds(eventId: string | undefined, allowed: string[] | undefined): Promise<string[] | null> {
+	const events = await prisma.event.findMany({
+		where: { AND: [eventId === undefined ? {} : { id: eventId }, allowed === undefined ? {} : { id: { in: allowed } }] },
+		orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+		select: { id: true }
+	});
+	return eventId !== undefined && events.length === 0 ? null : events.map(({ id }) => id);
+}
+
+const getStandingsOf = async (eventIds: string[]) => (await Promise.all(eventIds.map(async eventId => (await getReferralStandings(eventId)).map(standing => ({ ...standing, eventId }))))).flat();
+
+/** Everyone in the ranking of an event, best first, or null when the event doesn't exist */
+async function getRankedReferrers(eventId: string) {
+	const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true } });
+	return event && (await getReferralStandings(eventId)).filter(isRanked);
+}
+
+function groupBy<T>(items: T[], keyOf: (item: T) => string): Map<string, T[]> {
+	const groups = new Map<string, T[]>();
+	for (const item of items) {
+		const group = groups.get(keyOf(item));
+		if (group) group.push(item);
+		else groups.set(keyOf(item), [item]);
+	}
+	return groups;
+}
+
+const percentage = (part: number, total: number): number => (total > 0 ? Math.round((part / total) * 100 * 100) / 100 : 0);
 
 const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	// 推薦機制總覽統計
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/referrals/overview",
 		{
-			preHandler: requirePermission("referrals:view"),
-			schema: adminReferralSchemas.getReferralOverview
+			preHandler: requireEventListAccess("referrals:view"),
+			schema: adminEventReferralSchemas.getReferralOverview
 		},
-		async (_request, reply) => {
+		async (request, reply) => {
 			const span = tracer.startSpan("route.admin.referrals.overview");
 
 			try {
 				span.addEvent("referrals.fetching_stats");
 
-				const totalReferrals = await prisma.referralUsage.count();
-				const uniqueReferrers = await prisma.referral.count({
-					where: { isActive: true }
-				});
-				const totalRegistrations = await prisma.registration.count();
-				const conversionRate = totalRegistrations > 0 ? (totalReferrals / totalRegistrations) * 100 : 0;
+				const eventIds = await coveredEventIds(request.query.eventId, request.userEventPermissions);
+				if (!eventIds) {
+					const { response, statusCode } = eventNotFound();
+					return reply.code(statusCode).send(response);
+				}
+
+				const [standings, totalRegistrations] = await Promise.all([getStandingsOf(eventIds), prisma.registration.count({ where: { eventId: { in: eventIds } } })]);
+				const referrers = standings.filter(({ referralCount }) => referralCount > 0);
+				const totalReferrals = referrers.reduce((sum, { referralCount }) => sum + referralCount, 0);
+				const conversionRate = percentage(totalReferrals, totalRegistrations);
+
+				// Codes belong to an event, so someone who referred people to two events is listed once for each
+				const topReferrers = standings
+					.filter(isRanked)
+					.sort((a, b) => b.referralCount - a.referralCount)
+					.slice(0, TOP_COUNT);
 
 				span.setAttribute("referrals.total_count", totalReferrals);
-				span.setAttribute("referrals.conversion_rate", Math.round(conversionRate * 100) / 100);
-
-				span.addEvent("referrals.fetching_top_referrers");
-
-				const topReferrers = await prisma.referral.findMany({
-					where: { isActive: true },
-					include: {
-						registration: {
-							select: {
-								email: true,
-								user: {
-									select: { name: true }
-								}
-							}
-						},
-						_count: {
-							select: { referredUsers: true }
-						}
-					},
-					orderBy: {
-						referredUsers: {
-							_count: "desc"
-						}
-					},
-					take: 10
-				});
-
+				span.setAttribute("referrals.conversion_rate", conversionRate);
 				span.setAttribute("referrals.top_referrers_count", topReferrers.length);
 				span.setStatus({ code: SpanStatusCode.OK });
 
 				return successResponse({
 					totalReferrals,
-					uniqueReferrers,
-					conversionRate: Math.round(conversionRate * 100) / 100,
-					topReferrers: topReferrers.map(r => ({
-						id: r.id,
-						code: r.code,
-						email: r.registration.email,
-						name: r.registration.user.name || "Unknown",
-						referralCount: r._count.referredUsers
-					}))
+					uniqueReferrers: new Set(referrers.map(({ userId }) => userId)).size,
+					conversionRate,
+					topReferrers
 				});
 			} catch (error) {
 				componentLogger.error({ error }, "Get referral overview error");
@@ -96,59 +116,34 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/referrals/leaderboard",
 		{
-			preHandler: requirePermission("referrals:view"),
-			schema: adminReferralSchemas.getReferralLeaderboard
+			preHandler: requireEventAccess("referrals:view"),
+			schema: adminEventReferralSchemas.getReferralLeaderboard
 		},
 		async (request, reply) => {
 			const span = tracer.startSpan("route.admin.referrals.leaderboard", {
 				attributes: {
-					"referrals.leaderboard.limit": request.query.limit || 10
+					"event.id": request.query.eventId,
+					"referrals.leaderboard.limit": request.query.limit
 				}
 			});
 
 			try {
-				const { limit } = request.query;
+				const { eventId, page, limit } = request.query;
 
 				span.addEvent("referrals.fetching_leaderboard");
 
-				const leaderboard = await prisma.referral.findMany({
-					where: { isActive: true },
-					include: {
-						registration: {
-							select: {
-								email: true,
-								user: {
-									select: { name: true }
-								}
-							}
-						},
-						_count: {
-							select: { referredUsers: true }
-						}
-					},
-					orderBy: {
-						referredUsers: {
-							_count: "desc"
-						}
-					},
-					take: typeof limit === "number" ? limit : parseInt(String(limit), 10)
-				});
+				const ranked = await getRankedReferrers(eventId);
+				if (!ranked) {
+					const { response, statusCode } = eventNotFound();
+					return reply.code(statusCode).send(response);
+				}
+
+				const leaderboard = ranked.map((referrer, index) => ({ ...referrer, rank: index + 1 })).slice((page - 1) * limit, page * limit);
 
 				span.setAttribute("referrals.leaderboard.count", leaderboard.length);
 				span.addEvent("referrals.leaderboard_fetched");
-
-				const formattedLeaderboard = leaderboard.map((r, index) => ({
-					rank: index + 1,
-					id: r.id,
-					code: r.code,
-					email: r.registration.email,
-					name: r.registration.user.name || "Unknown",
-					referralCount: r._count.referredUsers,
-					createdAt: r.createdAt
-				}));
-
 				span.setStatus({ code: SpanStatusCode.OK });
-				return successResponse(formattedLeaderboard);
+				return successResponse(leaderboard);
 			} catch (error) {
 				componentLogger.error({ error }, "Get referral leaderboard error");
 				span.recordException(error as Error);
@@ -166,52 +161,24 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 
 	// 獲取推薦擴譜圖數據
 	fastify.withTypeProvider<ZodTypeProvider>().get(
-		"/referrals/tree/:regId",
+		"/referrals/tree/:id",
 		{
-			preHandler: requirePermission("referrals:view"),
-			schema: adminReferralSchemas.getReferralTree
+			preHandler: requireEventAccessViaRegistrationId("referrals:view"),
+			schema: { ...adminReferralSchemas.getReferralTree, params: IdParamSchema }
 		},
 		async (request, reply) => {
 			const span = tracer.startSpan("route.admin.referrals.tree", {
 				attributes: {
-					"referrals.tree.registration_id": request.params.regId
+					"referrals.tree.registration_id": request.params.id
 				}
 			});
 
 			try {
-				const { regId } = request.params;
-
 				span.addEvent("referrals.fetching_tree");
 
 				const registration = await prisma.registration.findUnique({
-					where: { id: regId },
-					include: {
-						referral: true,
-						user: {
-							select: { name: true }
-						},
-						referrals: {
-							include: {
-								user: {
-									select: { name: true }
-								},
-								referrals: {
-									include: {
-										user: {
-											select: { name: true }
-										},
-										referrals: {
-											include: {
-												user: {
-													select: { name: true }
-												}
-											}
-										}
-									}
-								}
-							}
-						}
-					}
+					where: { id: request.params.id },
+					select: { id: true, userId: true, eventId: true, email: true, createdAt: true, user: { select: { name: true } } }
 				});
 
 				if (!registration) {
@@ -220,27 +187,29 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 					return reply.code(statusCode).send(response);
 				}
 
-				if (registration.referral?.id) span.setAttribute("referral.id", registration.referral.id);
+				span.setAttribute("event.id", registration.eventId);
 				span.addEvent("referrals.building_tree");
 
-				type TreeSource = {
-					id: string;
-					email: string;
-					createdAt: Date;
-					user?: { name: string | null } | null;
-					referral?: { code: string } | null;
-					referrals?: TreeSource[];
-				};
-				const buildTree = (reg: TreeSource): ReferralTreeNode => ({
-					id: reg.id,
-					email: reg.email,
-					name: reg.user?.name || "Unknown",
-					referralCode: reg.referral?.code,
-					createdAt: reg.createdAt,
-					children: reg.referrals?.map(buildTree) || []
-				});
+				const [standings, referrals] = await Promise.all([getReferralStandings(registration.eventId), getCountedReferrals([registration.eventId])]);
+				const codes = new Map(standings.map(({ userId, code }) => [userId, code]));
+				const referralsByReferrer = groupBy(referrals, ({ referrerId }) => referrerId);
 
-				const tree = buildTree(registration);
+				// People can have used each other's codes, so someone can come up again further down. They are listed there too,
+				// but only expanded the first time.
+				const expanded = new Set<string>();
+				const buildTree = ({ id, userId, email, createdAt, user }: Omit<typeof registration, "eventId">, depth: number): ReferralTreeNode => {
+					const expand = depth < MAX_TREE_DEPTH && !expanded.has(userId);
+					if (expand) expanded.add(userId);
+					return {
+						id,
+						email,
+						name: user.name || "Unknown",
+						referralCode: codes.get(userId),
+						createdAt,
+						children: expand ? (referralsByReferrer.get(userId) ?? []).map(referral => buildTree(referral.registration, depth + 1)) : []
+					};
+				};
+				const tree = buildTree(registration, 0);
 
 				span.addEvent("referrals.tree_built");
 				span.setStatus({ code: SpanStatusCode.OK });
@@ -265,61 +234,35 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/referrals/qualified",
 		{
-			preHandler: requirePermission("referrals:view"),
-			schema: adminReferralSchemas.getQualifiedReferrers
+			preHandler: requireEventAccess("referrals:view"),
+			schema: adminEventReferralSchemas.getQualifiedReferrers
 		},
 		async (request, reply) => {
 			const span = tracer.startSpan("route.admin.referrals.qualified", {
 				attributes: {
-					"referrals.qualified.min_referrals": request.query.minReferrals || 1
+					"event.id": request.query.eventId,
+					"referrals.qualified.min_referrals": request.query.minReferrals
 				}
 			});
 
 			try {
-				const { minReferrals } = request.query;
+				const { eventId, minReferrals } = request.query;
 
 				span.addEvent("referrals.fetching_qualified");
 
-				const qualifiedReferrers = await prisma.referral.findMany({
-					where: {
-						isActive: true,
-						referredUsers: {
-							some: {}
-						}
-					},
-					include: {
-						registration: {
-							select: {
-								email: true,
-								user: {
-									select: { name: true }
-								}
-							}
-						},
-						_count: {
-							select: { referredUsers: true }
-						}
-					}
-				});
+				const ranked = await getRankedReferrers(eventId);
+				if (!ranked) {
+					const { response, statusCode } = eventNotFound();
+					return reply.code(statusCode).send(response);
+				}
 
-				const minReferralsNum = typeof minReferrals === "number" ? minReferrals : parseInt(String(minReferrals), 10);
-				const filtered = qualifiedReferrers.filter(r => r._count.referredUsers >= minReferralsNum);
+				const qualified = ranked.filter(({ referralCount }) => referralCount >= minReferrals);
 
-				span.setAttribute("referrals.qualified.total_count", qualifiedReferrers.length);
-				span.setAttribute("referrals.qualified.filtered_count", filtered.length);
+				span.setAttribute("referrals.qualified.total_count", ranked.length);
+				span.setAttribute("referrals.qualified.filtered_count", qualified.length);
 				span.addEvent("referrals.qualified_filtered");
-
-				const formattedList = filtered.map(r => ({
-					id: r.id,
-					code: r.code,
-					email: r.registration.email,
-					name: r.registration.user.name || "Unknown",
-					referralCount: r._count.referredUsers,
-					createdAt: r.createdAt
-				}));
-
 				span.setStatus({ code: SpanStatusCode.OK });
-				return successResponse(formattedList);
+				return successResponse(qualified);
 			} catch (error) {
 				componentLogger.error({ error }, "Get qualified referrers error");
 				span.recordException(error as Error);
@@ -339,54 +282,30 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	fastify.withTypeProvider<ZodTypeProvider>().post(
 		"/referrals/draw",
 		{
-			preHandler: requirePermission("referrals:draw"),
-			schema: adminReferralSchemas.drawReferrers
+			preHandler: requireEventAccessViaEventBody("referrals:draw"),
+			schema: adminEventReferralSchemas.drawReferrers
 		},
 		async (request, reply) => {
 			const span = tracer.startSpan("route.admin.referrals.draw", {
 				attributes: {
-					"referrals.draw.min_referrals": request.body.minReferrals || 0,
-					"referrals.draw.count": request.body.drawCount || 0
+					"event.id": request.body.eventId,
+					"referrals.draw.min_referrals": request.body.minReferrals,
+					"referrals.draw.count": request.body.drawCount
 				}
 			});
 
 			try {
-				const { minReferrals, drawCount, seed } = request.body;
-
-				if (!minReferrals || !drawCount) {
-					const { response, statusCode } = validationErrorResponse("最小推薦人數和抽選人數為必填");
-					return reply.code(statusCode).send(response);
-				}
+				const { eventId, minReferrals, drawCount, seed = generateDrawSeed() } = request.body;
 
 				span.addEvent("referrals.fetching_candidates");
 
-				const qualifiedReferrers = await prisma.referral.findMany({
-					where: {
-						isActive: true,
-						referredUsers: {
-							some: {}
-						}
-					},
-					include: {
-						registration: {
-							select: {
-								email: true,
-								user: {
-									select: { name: true }
-								}
-							}
-						},
-						_count: {
-							select: { referredUsers: true }
-						}
-					}
-				});
+				const ranked = await getRankedReferrers(eventId);
+				if (!ranked) {
+					const { response, statusCode } = eventNotFound();
+					return reply.code(statusCode).send(response);
+				}
 
-				const minReferralsNum = typeof minReferrals === "number" ? minReferrals : parseInt(String(minReferrals), 10);
-				const drawCountNum = typeof drawCount === "number" ? drawCount : parseInt(String(drawCount), 10);
-
-				const eligible = qualifiedReferrers.filter(r => r._count.referredUsers >= minReferralsNum);
-
+				const eligible = ranked.filter(({ referralCount }) => referralCount >= minReferrals);
 				span.setAttribute("referrals.draw.eligible_count", eligible.length);
 
 				if (eligible.length === 0) {
@@ -395,41 +314,14 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 					return reply.code(statusCode).send(response);
 				}
 
-				const actualDrawCount = Math.min(drawCountNum, eligible.length);
-				const usedSeed = seed || Date.now().toString();
-
-				span.setAttribute("referrals.draw.actual_count", actualDrawCount);
 				span.addEvent("referrals.performing_draw");
+				const drawResults = drawCandidates(eligible, drawCount, seed).map((referrer, index) => ({ ...referrer, rank: index + 1 }));
 
-				const seededRandom = (seed: string) => {
-					let x = Math.sin(parseInt(seed)) * 10000;
-					return x - Math.floor(x);
-				};
-
-				const shuffled = [...eligible];
-				for (let i = shuffled.length - 1; i > 0; i--) {
-					const j = Math.floor(seededRandom(usedSeed + i) * (i + 1));
-					[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-				}
-
-				const drawResults = shuffled.slice(0, actualDrawCount).map((r, index) => ({
-					rank: index + 1,
-					id: r.id,
-					code: r.code,
-					email: r.registration.email,
-					name: r.registration.user.name || "Unknown",
-					referralCount: r._count.referredUsers
-				}));
-
+				span.setAttribute("referrals.draw.actual_count", drawResults.length);
 				span.addEvent("referrals.draw_completed");
 				span.setStatus({ code: SpanStatusCode.OK });
 
-				return successResponse({
-					drawResults,
-					drawCount: actualDrawCount,
-					eligibleCount: eligible.length,
-					seed: usedSeed
-				});
+				return successResponse({ drawResults, drawCount: drawResults.length, eligibleCount: eligible.length, seed });
 			} catch (error) {
 				componentLogger.error({ error }, "Draw referrers error");
 				span.recordException(error as Error);
@@ -449,14 +341,20 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 	fastify.withTypeProvider<ZodTypeProvider>().get(
 		"/referrals/stats",
 		{
-			preHandler: requirePermission("referrals:view"),
-			schema: adminReferralSchemas.getReferralStats
+			preHandler: requireEventListAccess("referrals:view"),
+			schema: adminEventReferralSchemas.getReferralStats
 		},
 		async (request, reply) => {
 			const span = tracer.startSpan("route.admin.referrals.stats");
 
 			try {
-				const { startDate, endDate } = request.query;
+				const { eventId, startDate, endDate } = request.query;
+
+				const eventIds = await coveredEventIds(eventId, request.userEventPermissions);
+				if (!eventIds) {
+					const { response, statusCode } = eventNotFound();
+					return reply.code(statusCode).send(response);
+				}
 
 				const dateFilter: Prisma.DateTimeFilter = {};
 				if (startDate) dateFilter.gte = new Date(startDate);
@@ -464,31 +362,14 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 
 				span.addEvent("referrals.fetching_usage_data");
 
-				const referralUsages = await prisma.referralUsage.findMany({
-					where: {
-						usedAt: dateFilter
-					},
-					include: {
-						referral: {
-							include: {
-								registration: {
-									select: {
-										user: {
-											select: { name: true }
-										}
-									}
-								}
-							}
-						}
-					}
-				});
+				const [referrals, standings] = await Promise.all([getCountedReferrals(eventIds, dateFilter), getStandingsOf(eventIds)]);
 
-				span.setAttribute("referrals.stats.usage_count", referralUsages.length);
+				span.setAttribute("referrals.stats.usage_count", referrals.length);
 				span.addEvent("referrals.calculating_daily_stats");
 
 				const dailyStats: Record<string, number> = {};
-				referralUsages.forEach(usage => {
-					const date = usage.usedAt.toISOString().split("T")[0];
+				referrals.forEach(({ usedAt }) => {
+					const date = usedAt.toISOString().split("T")[0];
 					dailyStats[date] = (dailyStats[date] || 0) + 1;
 				});
 
@@ -503,36 +384,31 @@ const adminReferralsRoutes: FastifyPluginAsync = async (fastify, _options) => {
 
 				const totalRegistrations = await prisma.registration.count({
 					where: {
+						eventId: { in: eventIds },
 						createdAt: dateFilter
 					}
 				});
 
-				const totalReferralUsages = referralUsages.length;
-				const conversionRate = totalRegistrations > 0 ? (totalReferralUsages / totalRegistrations) * 100 : 0;
+				const conversionRate = percentage(referrals.length, totalRegistrations);
 
 				span.setAttribute("referrals.stats.total_registrations", totalRegistrations);
-				span.setAttribute("referrals.stats.conversion_rate", Math.round(conversionRate * 100) / 100);
+				span.setAttribute("referrals.stats.conversion_rate", conversionRate);
 
 				const conversionFunnel = [
 					{ stage: "總報名數", count: totalRegistrations },
-					{ stage: "使用推薦碼", count: totalReferralUsages },
-					{ stage: "轉換率", count: `${Math.round(conversionRate * 100) / 100}%` }
+					{ stage: "使用推薦碼", count: referrals.length },
+					{ stage: "轉換率", count: `${conversionRate}%` }
 				];
 
 				span.addEvent("referrals.calculating_top_sources");
 
-				const referralCounts: Record<string, number> = {};
-				referralUsages.forEach(usage => {
-					const code = usage.referral.code;
-					const name = usage.referral.registration.user.name || "Unknown";
-					const key = `${name} (${code})`;
-					referralCounts[key] = (referralCounts[key] || 0) + 1;
-				});
-
-				const topSources = Object.entries(referralCounts)
-					.map(([source, count]) => ({ source, count }))
+				// Per person and event, whichever of their codes was used. The label shows the code they see themselves.
+				const referralsByReferrer = groupBy(referrals, ({ eventId, referrerId }) => `${eventId}:${referrerId}`);
+				const topSources = standings
+					.map(({ eventId, userId, name, code }) => ({ source: `${name} (${code})`, count: referralsByReferrer.get(`${eventId}:${userId}`)?.length ?? 0 }))
+					.filter(({ count }) => count > 0)
 					.sort((a, b) => b.count - a.count)
-					.slice(0, 10);
+					.slice(0, TOP_COUNT);
 
 				span.setAttribute("referrals.stats.top_sources_count", topSources.length);
 				span.addEvent("referrals.stats_calculated");

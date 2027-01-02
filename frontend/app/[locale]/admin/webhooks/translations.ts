@@ -147,6 +147,25 @@ export const webhookTranslations = {
 	retrySuccess: { "zh-Hant": "重試成功", en: "Retry successful" },
 	retryFailed: { "zh-Hant": "重試失敗，接收端仍未正常回應", en: "Retry failed, the endpoint still did not respond correctly" },
 	retryDisabledHint: { "zh-Hant": "請先啟用 Webhook 才能重試", en: "Enable the webhook to retry deliveries" },
+	resend: { "zh-Hant": "重新傳送現有報名", en: "Resend existing registrations" },
+	resending: { "zh-Hant": "傳送中 {done}/{total}", en: "Sending {done}/{total}" },
+	resendConfirm: {
+		"zh-Hant": "將所有已確認的報名重新傳送到 {url}。若您剛更換 OPass 活動 ID，請先確認此網址對應到新的活動。傳送期間請勿關閉此頁面。",
+		en: "This sends every confirmed registration to {url} again. If you just changed the OPass event ID, first make sure this URL belongs to the new event. Keep this page open until it finishes."
+	},
+	resendConfirmLabel: { "zh-Hant": "重新傳送", en: "Resend" },
+	resendDone: { "zh-Hant": "已重新傳送 {sent} 筆報名", en: "Resent {sent} registrations" },
+	resendEmpty: { "zh-Hant": "沒有已確認的報名可傳送", en: "There are no confirmed registrations to send" },
+	resendPartial: { "zh-Hant": "已傳送 {sent} 筆，{failed} 筆失敗。可再次重新傳送。", en: "Sent {sent}, {failed} failed. You can resend again." },
+	resendStopped: {
+		"zh-Hant": "已停止重新傳送：接收端未正常回應。已傳送 {sent} 筆，共 {total} 筆。",
+		en: "Resend stopped because the endpoint is not responding correctly. Sent {sent} of {total}."
+	},
+	resendFailed: { "zh-Hant": "重新傳送中斷，已傳送 {sent} 筆", en: "Resend was interrupted after {sent} registrations" },
+	resendDisabledHint: {
+		"zh-Hant": "請先啟用 Webhook 並勾選「報名確認」事件",
+		en: "Enable the webhook and select the Registration Confirmed event first"
+	},
 	eventType: { "zh-Hant": "事件類型", en: "Event" },
 	retryCount: { "zh-Hant": "重試次數", en: "Retries" },
 	time: { "zh-Hant": "時間", en: "Time" },

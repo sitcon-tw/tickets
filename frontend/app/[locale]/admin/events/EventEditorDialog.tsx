@@ -91,6 +91,8 @@ type EventEditorDialogProps = {
 	/** Errors to display (already filtered by "submit attempted"). */
 	errors: EventFormErrors;
 	submitError: string | null;
+	/** Shown below the pre-registration time when that time has no effect */
+	preRegistrationNotice: string | null;
 	isSaving: boolean;
 	slugPreviewBase: string;
 	t: Record<string, string>;
@@ -99,7 +101,21 @@ type EventEditorDialogProps = {
 	onRequestClose: () => void;
 };
 
-export function EventEditorDialog({ open, editingEvent, activeTab, form, errors, submitError, isSaving, slugPreviewBase, t, dispatch, onSubmit, onRequestClose }: EventEditorDialogProps) {
+export function EventEditorDialog({
+	open,
+	editingEvent,
+	activeTab,
+	form,
+	errors,
+	submitError,
+	preRegistrationNotice,
+	isSaving,
+	slugPreviewBase,
+	t,
+	dispatch,
+	onSubmit,
+	onRequestClose
+}: EventEditorDialogProps) {
 	const errorTabs = tabsWithErrors(errors);
 	const errorCount = Object.keys(errors).length;
 	const tabLabels: Record<EventTab, string> = { info: t.eventInfo, en: "English", "zh-Hant": "繁體中文" };
@@ -240,6 +256,21 @@ export function EventEditorDialog({ open, editingEvent, activeTab, form, errors,
 											{aria => <Input id="endDate" name="endDate" type="datetime-local" value={form.eventEndTime} onChange={e => setText("eventEndTime")(e.target.value)} {...aria} />}
 										</Field>
 									</div>
+									<Field
+										id="preRegistrationStart"
+										label={t.preRegistrationStart}
+										error={errors.preRegistrationStart}
+										hint={
+											<>
+												{t.preRegistrationStartHint}
+												<span role="status" className="block font-medium text-amber-700 dark:text-amber-400">
+													{preRegistrationNotice}
+												</span>
+											</>
+										}
+									>
+										{aria => <Input id="preRegistrationStart" type="datetime-local" value={form.preRegistrationStart} onChange={e => setText("preRegistrationStart")(e.target.value)} {...aria} />}
+									</Field>
 									<Field id="editDeadline" label={t.editDeadline} error={errors.editDeadline} hint={t.editDeadlineHint}>
 										{aria => <Input id="editDeadline" type="datetime-local" value={form.editDeadline} onChange={e => setText("editDeadline")(e.target.value)} {...aria} />}
 									</Field>
@@ -313,7 +344,7 @@ export function EventEditorDialog({ open, editingEvent, activeTab, form, errors,
 
 							{languageConfig.map(lang => {
 								const placeholder = languagePlaceholders[lang.value];
-								const required = lang.value === "en";
+								const required = lang.value === "zh-Hant";
 								const description = form[lang.fields.desc];
 								return (
 									<TabsContent key={lang.value} value={lang.value} className="mt-2 space-y-4">

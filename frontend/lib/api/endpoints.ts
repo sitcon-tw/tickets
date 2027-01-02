@@ -41,6 +41,7 @@ import {
 	UserSchema,
 	WebhookDeliverySchema,
 	WebhookEndpointSchema,
+	WebhookResendResponseSchema,
 	WebhookTestResponseSchema,
 	type AdminUserUpdateRequest,
 	type AttendeeRegistrationUpdateRequest,
@@ -408,6 +409,9 @@ export const adminWebhooksAPI = {
 
 	getFailedDeliveries: (eventId: string, params?: { page?: number; limit?: number }) =>
 		apiClient.get(`/api/admin/events/${eventId}/webhook/failed-deliveries`, params, ApiResponseSchema(z.array(WebhookDeliverySchema))),
+
+	/** Sends one batch; call again with `nextCursor` until it is null */
+	resendRegistrations: (eventId: string, cursor?: string) => apiClient.post(`/api/admin/events/${eventId}/webhook/resend-registrations`, { cursor }, ApiResponseSchema(WebhookResendResponseSchema)),
 
 	retryDelivery: (eventId: string, deliveryId: string) => apiClient.post(`/api/admin/events/${eventId}/webhook/deliveries/${deliveryId}/retry`, {}, ApiResponseSchema(z.null()))
 };

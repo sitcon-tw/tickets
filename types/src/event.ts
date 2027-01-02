@@ -20,6 +20,8 @@ export const EventSchema = z.object({
 	startDate: z.coerce.date(),
 	endDate: z.coerce.date(),
 	editDeadline: z.coerce.date().nullable().optional(),
+	/** From this time on, signed-in users can get their referral code before tickets go on sale; null = only once tickets are on sale */
+	preRegistrationStart: z.coerce.date().nullable().optional(),
 	ogImage: z.string().nullable().optional(),
 	favicon: z.string().nullable().optional(),
 	landingPage: z.string().nullable().optional(),
@@ -34,6 +36,26 @@ export const EventSchema = z.object({
 	updatedAt: z.coerce.date()
 });
 export type Event = z.infer<typeof EventSchema>;
+
+/**
+ * Where an event is in its ticket sale. Only tickets anyone can take count; invited, hidden and inactive ones don't.
+ * - upcoming: not on sale yet, and pre-registration has not started (or is not set)
+ * - preRegistration: not on sale yet, but signed-in users can already get their referral code
+ * - open: at least one ticket is on sale
+ * - closed: tickets have been on sale, but none is right now
+ */
+export const EventSalePhaseSchema = z.enum(["upcoming", "preRegistration", "open", "closed"]);
+export type EventSalePhase = z.infer<typeof EventSalePhaseSchema>;
+
+/**
+ * Public event page data. The sale fields are optional because frontend and backend are not deployed at the same time.
+ */
+export const PublicEventDetailSchema = EventSchema.extend({
+	salePhase: EventSalePhaseSchema.optional(),
+	/** When the next ticket goes on sale; null = no upcoming sale */
+	saleOpensAt: z.coerce.date().nullable().optional()
+});
+export type PublicEventDetail = z.infer<typeof PublicEventDetailSchema>;
 
 /**
  * Event list item (with aggregated data)
@@ -89,6 +111,7 @@ export const EventCreateRequestSchema = z.object({
 	endDate: z.coerce.date(),
 	// null = no deadline (z.coerce.date() alone would turn null into 1970-01-01)
 	editDeadline: z.coerce.date().nullable().optional(),
+	preRegistrationStart: z.coerce.date().nullable().optional(),
 	locationText: LocalizedTextSchema.optional(),
 	mapLink: z.string().optional(),
 	ogImage: z.string().optional(),
@@ -115,6 +138,8 @@ export const EventUpdateRequestSchema = z.object({
 	startDate: z.coerce.date().optional(),
 	endDate: z.coerce.date().optional(),
 	editDeadline: z.coerce.date().nullable().optional(),
+	// null clears it
+	preRegistrationStart: z.coerce.date().nullable().optional(),
 	locationText: LocalizedTextSchema.optional(),
 	mapLink: z.string().optional(),
 	ogImage: z.string().optional(),

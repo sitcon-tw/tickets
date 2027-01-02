@@ -29,7 +29,7 @@ const PERMISSION_GROUP_DEFINITIONS = [
 	{ key: "registrations", scope: "event", actions: ["view", "update", "delete", "export"] },
 	{ key: "checkIns", scope: "event", actions: ["view", "update"] },
 	{ key: "emailCampaigns", scope: "global", actions: ["view", "create", "update", "send", "delete"] },
-	{ key: "referrals", scope: "global", actions: ["view", "draw"] },
+	{ key: "referrals", scope: "event", actions: ["view", "draw"] },
 	{ key: "smsLogs", scope: "global", actions: ["view"] },
 	{ key: "settings", scope: "global", actions: ["view", "update"] },
 	{ key: "users", scope: "global", actions: ["view", "update"] },
@@ -83,12 +83,12 @@ export const PermissionSchema = z.enum(ALL_PERMISSIONS);
 /**
  * What the built-in roles are allowed to do.
  * - admin: everything, on every event
- * - eventAdmin: the event-scoped tools, on the events assigned to the user
+ * - eventAdmin: the event-scoped tools except deleting events and referrals, on the events assigned to the user
  * - viewer: no admin access
  */
 export const EVENT_ADMIN_PERMISSIONS: readonly Permission[] = ALL_PERMISSIONS.filter(permission => {
 	const entry = PERMISSION_ENTRIES.find(candidate => candidate.key === permission)!;
-	return entry.scope === "event" && permission !== "events:delete";
+	return entry.scope === "event" && permission !== "events:delete" && entry.group !== "referrals";
 });
 
 export const BUILTIN_ROLE_PERMISSIONS = {

@@ -3,6 +3,8 @@
 
 import {
 	AdminEmailCampaignSchema,
+	AdminRankedReferrerSchema,
+	AdminReferrerSchema,
 	AdminRegistrationSchema,
 	ApiErrorSchema,
 	ApiResponseSchema,
@@ -36,14 +38,21 @@ import {
 	InvitationCodeVerificationSchema,
 	InvitationCodeVerifyRequestSchema,
 	LocalizedTextSchema,
+	MyReferralSchema,
+	MyReferralStatsSchema,
 	PaginatedResponseSchema,
 	// Public schemas
+	PublicEventDetailSchema,
 	PublicEventFormFieldSchema,
 	PublicEventListItemSchema,
 	PublicTicketDetailSchema,
 	PublicTicketListItemSchema,
 	// Referral schemas
+	ReferralDrawRequestSchema,
+	ReferralDrawResultSchema,
 	ReferralSchema,
+	ReferralSourceSchema,
+	ReferralSourceUpdateRequestSchema,
 	ReferralTreeNodeSchema,
 	ReferralUsageSchema,
 	ReferralValidateRequestSchema,
@@ -93,6 +102,8 @@ import {
 	WebhookEndpointCreateRequestSchema,
 	WebhookEndpointSchema,
 	WebhookEndpointUpdateRequestSchema,
+	WebhookResendRequestSchema,
+	WebhookResendResponseSchema,
 	WebhookTestRequestSchema,
 	WebhookTestResponseSchema
 } from "@sitcontix/types";
@@ -591,7 +602,6 @@ export const invitationCodeSchemas = {
 // ----------------------------------------------------------------------------
 
 export const ReferralPropertiesSchema = ReferralSchema.extend({
-	userId: z.string().optional().describe("建立者用戶 ID"),
 	description: z.string().optional().describe("描述"),
 	usedCount: z.number().int().min(0).optional().describe("使用次數")
 });
@@ -649,92 +659,16 @@ export const ReferralQualifiedQuerySchema = z.object({
 	minReferrals: z.coerce.number().int().min(1).default(1).describe("最小推薦人數")
 });
 
-export const ReferralDrawBodySchema = z.object({
-	minReferrals: z.coerce.number().int().min(1).default(1).describe("最小推薦人數"),
-	drawCount: z.coerce.number().int().min(1).default(1).describe("抽選人數"),
-	seed: z.string().optional().describe("種子")
-});
-
 export const ReferralStatsQuerySchema = z.object({
 	startDate: z.string().optional().describe("開始日期"),
 	endDate: z.string().optional().describe("結束日期")
 });
 
 // Admin Referrals Response Schemas
-export const ReferralOverviewResponseSchema = z.object({
-	success: z.literal(true),
-	message: z.string(),
-	data: z.object({
-		totalReferrals: z.number().int(),
-		uniqueReferrers: z.number().int(),
-		conversionRate: z.number(),
-		topReferrers: z.array(
-			z.object({
-				id: z.string(),
-				code: z.string(),
-				email: z.string(),
-				name: z.string(),
-				referralCount: z.number().int()
-			})
-		)
-	})
-});
-
-export const ReferralLeaderboardResponseSchema = z.object({
-	success: z.literal(true),
-	message: z.string(),
-	data: z.array(
-		z.object({
-			rank: z.number().int(),
-			id: z.string(),
-			code: z.string(),
-			email: z.string(),
-			name: z.string(),
-			referralCount: z.number().int(),
-			createdAt: z.coerce.date()
-		})
-	)
-});
-
 export const ReferralTreeResponseSchema = z.object({
 	success: z.literal(true),
 	message: z.string(),
 	data: ReferralTreeNodeSchema
-});
-
-export const ReferralQualifiedResponseSchema = z.object({
-	success: z.literal(true),
-	message: z.string(),
-	data: z.array(
-		z.object({
-			id: z.string(),
-			code: z.string(),
-			email: z.string(),
-			name: z.string(),
-			referralCount: z.number().int(),
-			createdAt: z.coerce.date()
-		})
-	)
-});
-
-export const ReferralDrawResponseSchema = z.object({
-	success: z.literal(true),
-	message: z.string(),
-	data: z.object({
-		drawResults: z.array(
-			z.object({
-				rank: z.number().int(),
-				id: z.string(),
-				code: z.string(),
-				email: z.string(),
-				name: z.string(),
-				referralCount: z.number().int()
-			})
-		),
-		drawCount: z.number().int(),
-		eligibleCount: z.number().int(),
-		seed: z.string()
-	})
 });
 
 export const ReferralStatsResponseSchema = z.object({
@@ -1369,7 +1303,19 @@ export const TicketFormFieldsResponseSchema = z.object({
 	data: z.array(PublicEventFormFieldSchema)
 });
 
+export const PublicEventDetailResponseSchema = ApiResponseSchema(PublicEventDetailSchema);
+
 export const publicEventSchemas = {
+	getEventInfo: {
+		description: "獲取活動公開資訊，包含提前註冊與索票時間",
+		tags: ["events"],
+		params: IdParamSchema,
+		response: {
+			200: PublicEventDetailResponseSchema,
+			404: ErrorResponseSchema,
+			500: ErrorResponseSchema
+		}
+	},
 	getTicketFormFields: {
 		description: "獲取活動報名表單欄位（透過票券 ID）",
 		tags: ["events"],
@@ -1723,11 +1669,68 @@ export const PublicReferralRankingResponseSchema = z.object({
 		rankings: z.array(PublicReferralRankingItemSchema),
 		currentUserRank: z.number().int().nullable().describe("當前用戶排名"),
 		currentUserReferralCount: z.number().int().nullable().describe("當前用戶推薦數量"),
+		currentUserHasTicket: z.boolean().nullable().optional().describe("當前用戶是否已取得門票，未登入為 null"),
 		totalParticipants: z.number().int().describe("參與人數")
 	})
 });
 
+// A signed-in user's own referral code and the code they came from, per event
+export const MyReferralResponseSchema = ApiResponseSchema(MyReferralSchema);
+
+export const MyReferralStatsResponseSchema = ApiResponseSchema(MyReferralStatsSchema);
+
+export const ReferralSourceUpdateBodySchema = ReferralSourceUpdateRequestSchema;
+
+export const ReferralSourceResponseSchema = ApiResponseSchema(ReferralSourceSchema);
+
 export const publicReferralSchemas = {
+	getMyReferral: {
+		description: "取得自己在活動的推薦碼，尚未開放時 available 為 false",
+		tags: ["referrals"],
+		params: IdParamSchema,
+		response: {
+			200: MyReferralResponseSchema,
+			401: ErrorResponseSchema,
+			404: ErrorResponseSchema,
+			500: ErrorResponseSchema
+		}
+	},
+	getMyReferralStats: {
+		description: "取得自己在活動的推薦成果",
+		tags: ["referrals"],
+		params: IdParamSchema,
+		response: {
+			200: MyReferralStatsResponseSchema,
+			401: ErrorResponseSchema,
+			404: ErrorResponseSchema,
+			500: ErrorResponseSchema
+		}
+	},
+	getReferralSource: {
+		description: "取得帳號在活動的推薦來源",
+		tags: ["referrals"],
+		params: IdParamSchema,
+		response: {
+			200: ReferralSourceResponseSchema,
+			401: ErrorResponseSchema,
+			404: ErrorResponseSchema,
+			500: ErrorResponseSchema
+		}
+	},
+	updateReferralSource: {
+		description: "更新帳號在活動的推薦來源，後來的推薦碼會取代先前的",
+		tags: ["referrals"],
+		params: IdParamSchema,
+		body: ReferralSourceUpdateBodySchema,
+		response: {
+			200: ReferralSourceResponseSchema,
+			400: ErrorResponseSchema,
+			401: ErrorResponseSchema,
+			404: ErrorResponseSchema,
+			422: ErrorResponseSchema,
+			500: ErrorResponseSchema
+		}
+	},
 	getReferralLink: {
 		description: "獲取專屬推薦連結",
 		tags: ["referrals"],
@@ -1817,23 +1820,6 @@ export const publicInvitationCodeSchemas = {
 // ----------------------------------------------------------------------------
 
 export const adminReferralSchemas = {
-	getReferralOverview: {
-		description: "推薦機制總覽統計",
-		tags: ["admin/referrals"],
-		response: {
-			200: ReferralOverviewResponseSchema,
-			500: ErrorResponseSchema
-		}
-	},
-	getReferralLeaderboard: {
-		description: "推薦排行榜",
-		tags: ["admin/referrals"],
-		querystring: PaginationQuerySchemaExtended,
-		response: {
-			200: ReferralLeaderboardResponseSchema,
-			500: ErrorResponseSchema
-		}
-	},
 	getReferralTree: {
 		description: "獲取推薦擴譜圖數據",
 		tags: ["admin/referrals"],
@@ -1843,23 +1829,83 @@ export const adminReferralSchemas = {
 			404: ErrorResponseSchema,
 			500: ErrorResponseSchema
 		}
+	}
+} as const;
+
+// Referral results of one event, counted per person (see getReferralStandings). `getReferralTree` above stays as it is.
+export const ReferralEventQuerySchema = z.object({
+	eventId: z.string().min(1).describe("活動 ID")
+});
+
+export const ReferralOptionalEventQuerySchema = z.object({
+	eventId: z.string().min(1).optional().describe("活動 ID，不填為所有活動")
+});
+
+export const EventReferralLeaderboardQuerySchema = PaginationQuerySchemaExtended.extend(ReferralEventQuerySchema.shape);
+
+export const EventReferralQualifiedQuerySchema = ReferralQualifiedQuerySchema.extend(ReferralEventQuerySchema.shape);
+
+export const EventReferralStatsQuerySchema = ReferralStatsQuerySchema.extend(ReferralOptionalEventQuerySchema.shape);
+
+export const EventReferralDrawBodySchema = ReferralDrawRequestSchema;
+
+export const EventReferralOverviewResponseSchema = ApiResponseSchema(
+	z.object({
+		totalReferrals: z.number().int(),
+		uniqueReferrers: z.number().int(),
+		conversionRate: z.number(),
+		topReferrers: z.array(AdminReferrerSchema)
+	})
+);
+
+export const EventReferralLeaderboardResponseSchema = ApiResponseSchema(z.array(AdminRankedReferrerSchema));
+
+export const EventReferralQualifiedResponseSchema = ApiResponseSchema(z.array(AdminReferrerSchema));
+
+export const EventReferralDrawResponseSchema = ApiResponseSchema(ReferralDrawResultSchema);
+
+export const adminEventReferralSchemas = {
+	getReferralOverview: {
+		description: "推薦機制總覽統計",
+		tags: ["admin/referrals"],
+		querystring: ReferralOptionalEventQuerySchema,
+		response: {
+			200: EventReferralOverviewResponseSchema,
+			400: ErrorResponseSchema,
+			404: ErrorResponseSchema,
+			500: ErrorResponseSchema
+		}
+	},
+	getReferralLeaderboard: {
+		description: "活動的推薦排行榜，只列出已取得門票的推薦人",
+		tags: ["admin/referrals"],
+		querystring: EventReferralLeaderboardQuerySchema,
+		response: {
+			200: EventReferralLeaderboardResponseSchema,
+			400: ErrorResponseSchema,
+			404: ErrorResponseSchema,
+			500: ErrorResponseSchema
+		}
 	},
 	getQualifiedReferrers: {
-		description: "獲取達標推薦者名單",
+		description: "活動的達標推薦者名單，只列出已取得門票的推薦人",
 		tags: ["admin/referrals"],
-		querystring: ReferralQualifiedQuerySchema,
+		querystring: EventReferralQualifiedQuerySchema,
 		response: {
-			200: ReferralQualifiedResponseSchema,
+			200: EventReferralQualifiedResponseSchema,
+			400: ErrorResponseSchema,
+			404: ErrorResponseSchema,
 			500: ErrorResponseSchema
 		}
 	},
 	drawReferrers: {
-		description: "從達標者中隨機抽選",
+		description: "從活動的達標推薦者中抽選，相同種子與名單的結果相同",
 		tags: ["admin/referrals"],
-		body: ReferralDrawBodySchema,
+		body: EventReferralDrawBodySchema,
 		response: {
-			200: ReferralDrawResponseSchema,
+			200: EventReferralDrawResponseSchema,
 			400: ErrorResponseSchema,
+			404: ErrorResponseSchema,
 			422: ErrorResponseSchema,
 			500: ErrorResponseSchema
 		}
@@ -1867,9 +1913,11 @@ export const adminReferralSchemas = {
 	getReferralStats: {
 		description: "推薦統計報表",
 		tags: ["admin/referrals"],
-		querystring: ReferralStatsQuerySchema,
+		querystring: EventReferralStatsQuerySchema,
 		response: {
 			200: ReferralStatsResponseSchema,
+			400: ErrorResponseSchema,
+			404: ErrorResponseSchema,
 			500: ErrorResponseSchema
 		}
 	}
@@ -2027,6 +2075,12 @@ export const WebhookTestResultResponseSchema = z.object({
 	data: WebhookTestResponseSchema
 });
 
+export const WebhookResendResultResponseSchema = z.object({
+	success: z.literal(true),
+	message: z.string(),
+	data: WebhookResendResponseSchema
+});
+
 export const WebhookDeliveriesListResponseSchema = PaginatedResponseSchema(WebhookDeliverySchema);
 
 export const webhookSchemas = {
@@ -2096,6 +2150,18 @@ export const webhookSchemas = {
 		querystring: PaginationQuerySchemaExtended,
 		response: {
 			200: WebhookDeliveriesListResponseSchema,
+			500: ErrorResponseSchema
+		}
+	},
+	resendRegistrations: {
+		description: "分批重新傳送所有已確認報名的 Webhook",
+		tags: ["admin/webhooks"],
+		params: EventIdParamSchema,
+		body: WebhookResendRequestSchema,
+		response: {
+			200: WebhookResendResultResponseSchema,
+			404: ErrorResponseSchema,
+			422: ErrorResponseSchema,
 			500: ErrorResponseSchema
 		}
 	},

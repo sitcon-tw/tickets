@@ -48,6 +48,7 @@ export default function WebhooksPage() {
 	const [isToggling, setIsToggling] = useState(false);
 	const [isRefreshingDeliveries, setIsRefreshingDeliveries] = useState(false);
 	const [retryingId, setRetryingId] = useState<string | null>(null);
+	const [resend, setResend] = useState<{ eventId: string; done: number; total: number } | null>(null);
 
 	// Guards against late responses from a previously selected event
 	const activeEventRef = useRef<string | null>(currentEventId);
@@ -192,6 +193,46 @@ export default function WebhooksPage() {
 		await handleRefreshDeliveries();
 	};
 
+	const handleResend = async () => {
+		if (!currentEventId || !webhook || resend) return;
+		const eventId = currentEventId;
+		// Function replacer: a "$" in the URL must not be read as a replacement pattern
+		if (!(await confirm({ title: t.resend, description: t.resendConfirm.replace("{url}", () => webhook.url), confirmLabel: t.resendConfirmLabel }))) return;
+
+		let sent = 0;
+		let failed = 0;
+		let total = 0;
+		const message = (text: string) => text.replace("{sent}", String(sent)).replace("{failed}", String(failed)).replace("{total}", String(total));
+
+		setResend({ eventId, done: 0, total: 0 });
+		try {
+			let cursor: string | undefined;
+			do {
+				const response = await adminWebhooksAPI.resendRegistrations(eventId, cursor);
+				if (!response.success) throw new Error(response.message);
+				const batch = response.data;
+				sent += batch.sent;
+				failed += batch.failed;
+				total = batch.total;
+				setResend({ eventId, done: sent + failed, total });
+
+				// Nothing in the batch got through: the endpoint is down or rejecting us, so don't keep hitting it
+				if (batch.failed > 0 && batch.sent === 0) {
+					showAlert(message(t.resendStopped), "error");
+					return;
+				}
+				cursor = batch.nextCursor ?? undefined;
+			} while (cursor);
+
+			if (failed > 0) showAlert(message(t.resendPartial), "error");
+			else showAlert(message(sent > 0 ? t.resendDone : t.resendEmpty), "success");
+		} catch (error) {
+			showAlert(`${message(t.resendFailed)}${errorDetail(error)}`, "error");
+		} finally {
+			setResend(null);
+		}
+	};
+
 	const headerActions = webhook ? (
 		<Button variant="outline" size="sm" onClick={() => setDialogEventId(currentEventId)}>
 			<Pencil className="size-4" />
@@ -238,7 +279,17 @@ export default function WebhooksPage() {
 	} else {
 		body = (
 			<div className="space-y-6">
-				<WebhookCard webhook={webhook} t={t} isToggling={isToggling} onToggleActive={handleToggleActive} onEdit={() => setDialogEventId(currentEventId)} onDelete={handleDelete} />
+				<WebhookCard
+					webhook={webhook}
+					t={t}
+					isToggling={isToggling}
+					isResending={resend !== null}
+					resendProgress={resend?.eventId === currentEventId ? resend : null}
+					onToggleActive={handleToggleActive}
+					onResend={handleResend}
+					onEdit={() => setDialogEventId(currentEventId)}
+					onDelete={handleDelete}
+				/>
 				<FailedDeliveries
 					deliveries={current.deliveries}
 					t={t}

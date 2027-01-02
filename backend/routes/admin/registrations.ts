@@ -7,9 +7,11 @@ import type { Prisma } from "#prisma/generated/prisma/client";
 import { tracer } from "#lib/tracing";
 import { requireEventAccess, requireEventAccessViaEventBody, requireEventAccessViaRegistrationId, requirePermission } from "#middleware/auth";
 import { adminRegistrationSchemas, registrationSchemas } from "#schemas";
+import { referrerOf, referrerSelect } from "#utils/referrer";
 import { extractSpreadsheetId, getServiceAccountEmail, resetSheetsSyncBackoff, spreadsheetUrl, syncRegistrationsToSheet } from "#utils/google-sheets";
 import { buildRegistrationExportTable, type ExportTable } from "#utils/registration-export";
 import { parseJsonObject } from "#utils/json";
+import { holdsSeat, lockRegistrationStatus } from "#utils/registration-hold";
 import { createPagination, notFoundResponse, serverErrorResponse, successPaginatedResponse, successResponse, validationErrorResponse } from "#utils/response";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { LocalizedTextSchema, RegistrationStatusSchema, type AdminRegistration, type GoogleSheetsSettings } from "@sitcontix/types";
@@ -78,27 +80,7 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 								price: true
 							}
 						},
-						referral: {
-							select: {
-								id: true,
-								code: true
-							}
-						},
-						referrer: {
-							select: { id: true, email: true }
-						},
-						// Older registrations may only record the referral through its usage row
-						referralUsage: {
-							select: {
-								referral: {
-									select: {
-										registration: {
-											select: { id: true, email: true }
-										}
-									}
-								}
-							}
-						}
+						referralUsage: { select: referrerSelect }
 					},
 					orderBy: { createdAt: "desc" },
 					skip: (page - 1) * limit,
@@ -107,11 +89,24 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 
 				span.setAttribute("registrations.found", registrations.length);
 
+				span.addEvent("database.query.referrers");
+				const referrers = new Map(registrations.map(reg => [reg.id, referrerOf(reg)]));
+				const ticketHolders = await prisma.registration.findMany({
+					where: {
+						status: "confirmed",
+						eventId: { in: [...new Set(registrations.map(reg => reg.eventId))] },
+						userId: { in: [...new Set([...referrers.values()].flatMap(referrer => referrer?.userId ?? []))] }
+					},
+					select: { id: true, userId: true, eventId: true }
+				});
+				const registrationIdOf = new Map(ticketHolders.map(({ id, userId, eventId }) => [`${eventId}:${userId}`, id]));
+
 				span.addEvent("registrations.parse");
 
 				const parsedRegistrations = registrations.map((reg): AdminRegistration => {
 					const status = RegistrationStatusSchema.parse(reg.status);
-					const referrer = reg.referrer ?? reg.referralUsage[0]?.referral?.registration ?? null;
+					const referrer = referrers.get(reg.id);
+					const referrerRegistrationId = referrer && registrationIdOf.get(`${reg.eventId}:${referrer.userId}`);
 
 					return {
 						id: reg.id,
@@ -120,9 +115,9 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 						ticketId: reg.ticketId,
 						email: reg.email,
 						status,
-						// Registration id of the referrer, like everywhere else; the email is in `referrer`
-						referredBy: reg.referredBy ?? referrer?.id ?? null,
-						referrer: referrer ? { id: referrer.id, email: referrer.email } : null,
+						referredBy: referrerRegistrationId ?? null,
+						// People can refer others without having a registration themselves, but this id is required
+						referrer: referrer ? { id: referrerRegistrationId ?? referrer.userId, email: referrer.email } : null,
 						checkedIn: reg.checkedIn,
 						checkedInAt: reg.checkedInAt,
 						checkInToken: reg.checkInToken,
@@ -211,12 +206,6 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 								name: true,
 								description: true,
 								price: true
-							}
-						},
-						referral: {
-							select: {
-								id: true,
-								code: true
 							}
 						}
 					}
@@ -335,37 +324,59 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 				span.addEvent("database.query.update");
 
 				/** @type {Registration} */
-				const registration = await prisma.registration.update({
-					where: { id },
-					data: {
-						...dataToUpdate,
-						updatedAt: new Date()
-					},
-					include: {
-						user: {
-							select: {
-								id: true,
-								name: true,
-								email: true
-							}
+				const registration = await prisma.$transaction(async tx => {
+					const currentStatus = await lockRegistrationStatus(tx, id);
+					if (currentStatus === null) return null;
+
+					const updated = await tx.registration.update({
+						where: { id },
+						data: {
+							...dataToUpdate,
+							updatedAt: new Date()
 						},
-						event: {
-							select: {
-								id: true,
-								name: true,
-								startDate: true,
-								endDate: true
-							}
-						},
-						ticket: {
-							select: {
-								id: true,
-								name: true,
-								price: true
+						include: {
+							user: {
+								select: {
+									id: true,
+									name: true,
+									email: true
+								}
+							},
+							event: {
+								select: {
+									id: true,
+									name: true,
+									startDate: true,
+									endDate: true
+								}
+							},
+							ticket: {
+								select: {
+									id: true,
+									name: true,
+									price: true
+								}
 							}
 						}
+					});
+
+					// Keep the ticket stock in step when the edit takes or gives back a seat.
+					// Admins may reactivate a registration on a sold-out ticket, so stock is not checked here.
+					const seatChange = Number(holdsSeat(updated.status)) - Number(holdsSeat(currentStatus));
+					if (seatChange !== 0) {
+						await tx.ticket.update({ where: { id: updated.ticketId }, data: { soldCount: { increment: seatChange } } });
 					}
+
+					return updated;
 				});
+
+				if (!registration) {
+					span.addEvent("registration.not_found");
+					span.setStatus({ code: SpanStatusCode.OK });
+
+					const { response, statusCode } = notFoundResponse("報名記錄不存在");
+					return reply.code(statusCode).send(response);
+				}
 
 				span.addEvent("registration.updated");
 
@@ -378,7 +389,6 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 					ticketId: registration.ticketId,
 					email: registration.email,
 					status,
-					referredBy: registration.referredBy ?? null,
 					checkedIn: registration.checkedIn,
 					checkedInAt: registration.checkedInAt,
 					formData: parseJsonObject(registration.formData, `admin registration ${registration.id}`),
@@ -532,20 +542,30 @@ const adminRegistrationsRoutes: FastifyPluginAsync = async (fastify, _options) =
 				if (registration.ticket?.id) span.setAttribute("ticket.id", registration.ticket.id);
 				span.setAttribute("registration.ticketId", registration.ticketId);
 
-				span.addEvent("database.query.delete");
-				await prisma.registration.delete({
-					where: { id }
+				span.addEvent("database.transaction.delete");
+				const deleted = await prisma.$transaction(async tx => {
+					const currentStatus = await lockRegistrationStatus(tx, id);
+					if (currentStatus === null) return false;
+
+					// The person keeps their referral code. One created by an older backend only knows them through this registration.
+					await tx.referral.updateMany({ where: { registrationId: id, userId: null }, data: { userId: registration.userId } });
+					await tx.registration.delete({ where: { id } });
+
+					// A cancelled registration already gave its seat back
+					if (holdsSeat(currentStatus)) {
+						await tx.ticket.update({ where: { id: registration.ticketId }, data: { soldCount: { decrement: 1 } } });
+					}
+
+					return true;
 				});
 
-				span.addEvent("database.query.update_ticket_count");
-				await prisma.ticket.update({
-					where: { id: registration.ticketId },
-					data: {
-						soldCount: {
-							decrement: 1
-						}
-					}
-				});
+				if (!deleted) {
+					span.addEvent("registration.not_found");
+					span.setStatus({ code: SpanStatusCode.OK });
+
+					const { response, statusCode } = notFoundResponse("報名記錄不存在");
+					return reply.code(statusCode).send(response);
+				}
 
 				span.addEvent("registration.deleted");
 				span.setStatus({ code: SpanStatusCode.OK });

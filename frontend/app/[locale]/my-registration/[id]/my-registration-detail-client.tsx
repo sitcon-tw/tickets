@@ -21,10 +21,10 @@ import { getTranslations } from "@/i18n/helpers";
 import { Link, useRouter } from "@/i18n/navigation";
 import { registrationsAPI, ticketsAPI } from "@/lib/api/endpoints";
 import { focusFormField, getFormErrorMessages, getFormErrorsFromApiError, normalizeTicketFormFields, toFormData } from "@/lib/utils/formFields";
-import { getLocalizedText, getOptionValue } from "@/lib/utils/localization";
+import { getLocalizedText } from "@/lib/utils/localization";
 import { formatDateTime } from "@/lib/utils/timezone";
 import type { FormDataType } from "@/lib/types/data";
-import { getVisibleFieldIds, Registration, TicketFormField, validateFormData } from "@sitcontix/types";
+import { getVisibleFieldIds, optionValues, Registration, TicketFormField, validateFormData } from "@sitcontix/types";
 import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, ExternalLink, MapPin, Pencil, Save, Ticket, X, XCircle } from "lucide-react";
 import { useLocale } from "next-intl";
 import { useParams, useSearchParams } from "next/navigation";
@@ -336,9 +336,9 @@ function RegistrationTicket({ registration, locale, t }: { registration: Registr
 }
 
 function displayAnswer(field: TicketFormField, value: FormDataType[string] | undefined, locale: string, t: RegistrationDetailTranslations) {
-	// Answers are stored as the option's English text; show them in the viewer's language.
+	// Answers are stored as one of the option's labels (see getOptionValue); show them in the viewer's language.
 	const localize = (answer: string) => {
-		const option = field.options?.find(opt => getOptionValue(opt) === answer);
+		const option = field.options?.find(opt => optionValues(opt).includes(answer));
 		return option ? getLocalizedText(option, locale) : answer;
 	};
 

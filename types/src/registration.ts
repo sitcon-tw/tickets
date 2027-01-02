@@ -171,10 +171,12 @@ export const AdminRegistrationSchema = z.object({
 	ticketId: z.string(),
 	email: z.string(),
 	status: RegistrationStatusSchema,
-	/** Registration id of the referrer */
+	/** Registration id of the referrer, or null when they have no ticket themselves */
 	referredBy: z.string().nullable().optional(),
+	/** The person whose referral code was used */
 	referrer: z
 		.object({
+			/** Their registration id, or their user id when they have no ticket */
 			id: z.string(),
 			email: z.string()
 		})
