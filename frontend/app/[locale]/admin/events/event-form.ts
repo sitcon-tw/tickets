@@ -234,6 +234,15 @@ export function ticketOnSaleBeforePreRegistration(preRegistrationStart: string, 
 	return first && startOf(first) <= fromDateTimeLocalString(preRegistrationStart).getTime() ? first : null;
 }
 
+/**
+ * The pre-registration time to send when saving; null clears it. Undefined, which leaves the stored time alone, when an
+ * event is updated and the field still has the value the form was opened with: somebody else may have set the time since.
+ */
+export function preRegistrationStartToSend(form: EventFormState, editingEvent: Event | null): Date | null | undefined {
+	if (editingEvent && form.preRegistrationStart === formStateFromEvent(editingEvent).preRegistrationStart) return undefined;
+	return form.preRegistrationStart ? fromDateTimeLocalString(form.preRegistrationStart) : null;
+}
+
 /** Order used to pick the first tab that contains an error. */
 export const tabOrder: EventTab[] = ["info", "en", "zh-Hant"];
 

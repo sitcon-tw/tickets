@@ -18,7 +18,17 @@ import { useLocale } from "next-intl";
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createEventsColumns, type EventStatus, type EventWithStatus } from "./columns";
 import { EventEditorDialog } from "./EventEditorDialog";
-import { eventsPageReducer, type EventFormErrors, initialEventsPageState, isFormDirty, tabOrder, tabsWithErrors, ticketOnSaleBeforePreRegistration, validateEventForm } from "./event-form";
+import {
+	eventsPageReducer,
+	type EventFormErrors,
+	initialEventsPageState,
+	isFormDirty,
+	preRegistrationStartToSend,
+	tabOrder,
+	tabsWithErrors,
+	ticketOnSaleBeforePreRegistration,
+	validateEventForm
+} from "./event-form";
 
 type StatusFilter = "all" | EventStatus;
 
@@ -331,7 +341,7 @@ export default function EventsPage() {
 			favicon: favicon || undefined,
 			startDate: fromDateTimeLocalString(form.eventStartTime),
 			endDate: fromDateTimeLocalString(form.eventEndTime),
-			preRegistrationStart: form.preRegistrationStart ? fromDateTimeLocalString(form.preRegistrationStart) : null,
+			preRegistrationStart: preRegistrationStartToSend(form, editingEvent),
 			editDeadline: form.editDeadline ? fromDateTimeLocalString(form.editDeadline) : null,
 			hideEvent: form.hideEvent,
 			useOpass: form.useOpass,
